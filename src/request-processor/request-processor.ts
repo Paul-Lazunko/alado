@@ -159,6 +159,14 @@ export function assertHandlerResponse(response: unknown, route: string, source: 
         `cannot be the final answer to a request, use 200 to 599`,
     );
   }
+  if (status > 599) {
+    // Node writes any three digits, but HTTP statuses end at 599 (RFC 9110 15): clients and proxies
+    // treat the rest as an invalid response
+    destroyStreamBody((response as Response<any>).body);
+    throw new Error(
+      `${source} of ${route} returned a response with statusCode ${status}: HTTP statuses go from 200 to 599`,
+    );
+  }
 }
 
 /**
