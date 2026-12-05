@@ -167,6 +167,21 @@ export function assertHandlerResponse(response: unknown, route: string, source: 
       `${source} of ${route} returned a response with statusCode ${status}: HTTP statuses go from 200 to 599`,
     );
   }
+  const body: unknown = (response as Response<any>).body;
+  // JSON.stringify gives {} for these: the client would get an empty object instead of the data
+  const unsendable: string | undefined =
+    body instanceof Map
+      ? 'a Map (convert it, e.g. Object.fromEntries(map))'
+      : body instanceof Set
+        ? 'a Set (convert it, e.g. [...set])'
+        : body instanceof WeakMap || body instanceof WeakSet
+          ? 'a WeakMap or WeakSet'
+          : isThenable(body)
+            ? 'a promise (await it before returning the response)'
+            : undefined;
+  if (unsendable) {
+    throw new Error(`${source} of ${route} returned a body that is ${unsendable}: it cannot be sent as JSON`);
+  }
 }
 
 /**
