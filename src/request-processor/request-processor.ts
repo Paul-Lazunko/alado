@@ -1318,6 +1318,9 @@ export class RequestProcessor {
               deadlines.remove(deadline);
             }
             if (timedOut) {
+              // the 503 went out: a stream body the handler returned late is never read, so its file
+              // (or socket) is closed here instead of staying open
+              destroyStreamBody((response as Response<any> | undefined)?.body);
               return;
             }
           } else {
