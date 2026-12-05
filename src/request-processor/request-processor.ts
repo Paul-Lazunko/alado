@@ -204,6 +204,16 @@ function checkDeclaredLength(
   }
 }
 
+function binaryBody(body: unknown): unknown {
+  if (body instanceof ArrayBuffer || body instanceof SharedArrayBuffer) {
+    return Buffer.from(body);
+  }
+  if (ArrayBuffer.isView(body) && !(body instanceof Uint8Array)) {
+    return Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+  }
+  return body;
+}
+
 /** Passes a stream body on and fails when it is longer or shorter than `expected` bytes. */
 function lengthGuard(expected: number): Transform {
   let sent: number = 0;
@@ -535,7 +545,10 @@ export class RequestProcessor {
 
   protected respond(res: ServerResponse, response: Response<any>, backgroundHeaders?: Record<string, string>) {
     let responseBody: any;
-    const { statusCode, body } = response;
+    const { statusCode } = response;
+    // bytes in an ArrayBuffer or a view of one (Float32Array, DataView, ...) are sent as they are:
+    // JSON.stringify would turn an ArrayBuffer into {} and a typed array into {"0":...,"1":...}
+    const body: any = binaryBody(response.body);
     const responseHeaders: Record<string, string> = response.headers || {};
     const headers: Record<string, string> = mergeHeaders(this.options.headers, backgroundHeaders, responseHeaders);
     let contentType: string | undefined;
