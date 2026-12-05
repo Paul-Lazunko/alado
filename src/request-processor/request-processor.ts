@@ -563,7 +563,13 @@ export class RequestProcessor {
     const { statusCode } = response;
     // bytes in an ArrayBuffer or a view of one (Float32Array, DataView, ...) are sent as they are:
     // JSON.stringify would turn an ArrayBuffer into {} and a typed array into {"0":...,"1":...}
-    const body: any = binaryBody(response.body);
+    let body: any = binaryBody(response.body);
+    // 204 and 304 have no body (RFC 9110 15.3.5, 15.4.5): Node drops one silently, and a type for it
+    // would describe nothing. A stream that will not be read is closed
+    if (statusCode === 204 || statusCode === 304) {
+      destroyStreamBody(body);
+      body = undefined;
+    }
     const responseHeaders: Record<string, string> = response.headers || {};
     const headers: Record<string, string> = mergeHeaders(this.options.headers, backgroundHeaders, responseHeaders);
     let contentType: string | undefined;
