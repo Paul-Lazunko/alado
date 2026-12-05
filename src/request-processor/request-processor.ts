@@ -150,6 +150,15 @@ export function assertHandlerResponse(response: unknown, route: string, source: 
       }: it should be a number from 100 to 999`,
     );
   }
+  if (status < 200) {
+    // Node sends a 1xx as an informational response and waits for the final one, which never comes:
+    // the client hangs or sees its connection reset
+    destroyStreamBody((response as Response<any>).body);
+    throw new Error(
+      `${source} of ${route} returned a response with statusCode ${status}: an informational status (1xx) ` +
+        `cannot be the final answer to a request, use 200 to 599`,
+    );
+  }
 }
 
 /**
