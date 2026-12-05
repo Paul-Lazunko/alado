@@ -1,7 +1,7 @@
 import { IncomingMessage, ServerResponse } from 'http';
 import { join } from 'path';
 import { createReadStream, readFileSync } from 'fs';
-import { Readable, pipeline } from 'stream';
+import { Readable, Transform, TransformCallback, pipeline } from 'stream';
 import { isIP } from 'net';
 
 import { ContentType, HttpMethod, SWAGGER_INITIALIZER_FILE_NAME } from '@const';
@@ -150,6 +150,63 @@ export function assertHandlerResponse(response: unknown, route: string, source: 
       }: it should be a number from 100 to 999`,
     );
   }
+}
+
+/**
+ * A Content-Length set by the handler has to be the length of the body. Sent as it is, a smaller one
+ * leaves the rest of the body on a keep-alive connection, where the client (or a proxy reusing the
+ * connection) reads it as the start of the next response; a larger one keeps the client waiting for
+ * bytes that never come. A body known here is measured: a mismatch is an error of the handler (500,
+ * logged). A stream cannot be measured in advance: it is counted while it is sent (lengthGuard), and
+ * one that runs past or stops short of the declared length ends with an error and a closed
+ * connection instead of a corrupt one. A HEAD
+ * response and a 304 carry the length of a body that is not sent, as RFC 9110 allows.
+ */
+function checkDeclaredLength(
+  res: ServerResponse,
+  statusCode: number,
+  declared: string,
+  isStream: boolean,
+  body: unknown,
+): void {
+  if (res.req?.method === HttpMethod.HEAD || statusCode === 304) {
+    return;
+  }
+  if (isStream) {
+    // measured while it is sent (see lengthGuard)
+    return;
+  }
+  const actual: number =
+    body === undefined || body === null
+      ? 0
+      : typeof body === 'string'
+        ? Buffer.byteLength(body)
+        : (body as Uint8Array).byteLength;
+  if (declared !== String(actual)) {
+    throw new Error(`The response sets Content-Length ${declared}, but its body has ${actual} bytes`);
+  }
+}
+
+/** Passes a stream body on and fails when it is longer or shorter than `expected` bytes. */
+function lengthGuard(expected: number): Transform {
+  let sent: number = 0;
+  return new Transform({
+    transform(chunk: Buffer, _encoding: BufferEncoding, done: TransformCallback): void {
+      sent += chunk.length;
+      if (sent > expected) {
+        done(new Error(`The response sets Content-Length ${expected}, but its stream body is longer`));
+        return;
+      }
+      done(null, chunk);
+    },
+    flush(done: TransformCallback): void {
+      done(
+        sent === expected
+          ? null
+          : new Error(`The response sets Content-Length ${expected}, but its stream body has ${sent} bytes`),
+      );
+    },
+  });
 }
 
 function destroyStreamBody(body: any): void {
@@ -466,6 +523,8 @@ export class RequestProcessor {
     const headers: Record<string, string> = mergeHeaders(this.options.headers, backgroundHeaders, responseHeaders);
     let contentType: string | undefined;
     let hasContentLength: boolean = false;
+    // the Content-Length the handler set, checked against the body below
+    let declaredLength: string | undefined;
     if (backgroundHeaders?.Vary) {
       mergeVary(headers, backgroundHeaders.Vary);
     }
@@ -478,6 +537,9 @@ export class RequestProcessor {
         contentType = responseHeaders[name];
       } else if (lower === 'content-length' || lower === 'transfer-encoding') {
         hasContentLength = true;
+        if (lower === 'content-length') {
+          declaredLength = String(responseHeaders[name]).trim();
+        }
       } else if (lower === NO_SNIFF_HEADER) {
         setsNoSniff = true;
       }
@@ -524,6 +586,9 @@ export class RequestProcessor {
             ? String(Buffer.byteLength(responseBody))
             : String(responseBody.byteLength);
     }
+    if (declaredLength !== undefined) {
+      checkDeclaredLength(res, statusCode, declaredLength, isStreamBody, responseBody);
+    }
     if (res.req) {
       settleUnreadBody(res.req, res, this.options.maxBodySizeBytes as number);
     }
@@ -533,7 +598,11 @@ export class RequestProcessor {
       res.setHeader('Connection', 'close');
     }
     if (isStreamBody) {
-      this.sendStream(res, statusCode, headers, responseBody, backgroundHeaders);
+      const expected: number | undefined =
+        declaredLength !== undefined && res.req?.method !== HttpMethod.HEAD && statusCode !== 304
+          ? Number(declaredLength)
+          : undefined;
+      this.sendStream(res, statusCode, headers, responseBody, backgroundHeaders, expected);
       return;
     }
     res.writeHead(statusCode, headers);
@@ -552,6 +621,8 @@ export class RequestProcessor {
     headers: Record<string, string>,
     stream: Readable,
     backgroundHeaders?: Record<string, string>,
+    // the Content-Length the handler set: the stream has to be exactly that long
+    expectedBytes?: number,
   ) {
     const fail = (error: unknown, clientError: AladoServerError): void => {
       stream.destroy();
@@ -578,12 +649,17 @@ export class RequestProcessor {
         res.end();
         return;
       }
-      pipeline(stream, res, (error?: NodeJS.ErrnoException | null) => {
+      const done = (error?: NodeJS.ErrnoException | null): void => {
         if (error) {
           // the client going away mid-response is not a server failure
           this.logError(error, error.code === 'ERR_STREAM_PREMATURE_CLOSE' ? 499 : 500);
         }
-      });
+      };
+      if (expectedBytes !== undefined && Number.isSafeInteger(expectedBytes)) {
+        pipeline(stream, lengthGuard(expectedBytes), res, done);
+      } else {
+        pipeline(stream, res, done);
+      }
     };
     const failBeforeStart = (error: NodeJS.ErrnoException): void => {
       stream.removeListener('ready', start);
