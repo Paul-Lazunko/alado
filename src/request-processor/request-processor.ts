@@ -1,4 +1,4 @@
-import { IncomingMessage, ServerResponse } from 'http';
+import { IncomingMessage, STATUS_CODES, ServerResponse } from 'http';
 import { join } from 'path';
 import { createReadStream, readFileSync } from 'fs';
 import { Readable, Transform, TransformCallback, pipeline } from 'stream';
@@ -103,14 +103,12 @@ export function toClientError(e: any): AladoServerError {
   const statusCode: unknown = e?.statusCode;
   const meantForClient: boolean =
     e instanceof HttpError || (e !== null && typeof e === 'object' && !(e instanceof Error));
-  if (
-    meantForClient &&
-    typeof statusCode === 'number' &&
-    statusCode >= 400 &&
-    statusCode < 600 &&
-    typeof e.message === 'string'
-  ) {
-    return { statusCode, message: e.message };
+  if (meantForClient && typeof statusCode === 'number' && statusCode >= 400 && statusCode < 600) {
+    // `throw { statusCode: 404 }` and new HttpError(404) mean that status: without a message of their
+    // own they get its reason phrase, not a 500 or an empty message
+    const message: string =
+      typeof e.message === 'string' && e.message ? e.message : STATUS_CODES[statusCode] || 'Error';
+    return { statusCode, message };
   }
   return { statusCode: 500, message: 'Internal Server Error' };
 }
