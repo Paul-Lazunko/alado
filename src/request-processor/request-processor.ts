@@ -570,6 +570,13 @@ export class RequestProcessor {
     } else if (!isRawBody) {
       // res.end() only accepts strings and buffers: serialise anything else as JSON
       if (!contentType) {
+        // a Content-Type from the server's `headers` in another letter case (content-type) would go out
+        // next to this one: the body is JSON, so this one replaces it
+        for (const name in headers) {
+          if (name.length === 12 && name !== 'Content-Type' && name.toLowerCase() === 'content-type') {
+            delete headers[name];
+          }
+        }
         headers['Content-Type'] = ContentType.JSON;
       }
       responseBody = JSON.stringify(body);
