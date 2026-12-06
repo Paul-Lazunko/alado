@@ -14,12 +14,18 @@ function reportToConsole(loggerError: unknown, subject: unknown): void {
  * own error and the subject it was logging reported on the console, so neither gets lost. `error`
  * falls back to `log` for loggers without one (only `log` is required).
  */
-export function safeLog(logger: AladoServerLogger | undefined, level: 'error' | 'log', subject: unknown): void {
+export function safeLog(
+  logger: AladoServerLogger | undefined,
+  level: 'error' | 'log',
+  subject: unknown,
+  // passed as a second argument when there is one: loggers that take one argument are called as before
+  context?: unknown,
+): void {
   let result: unknown;
   try {
     const method: ((...args: any[]) => void | Promise<unknown>) | undefined =
       level === 'error' && typeof logger?.error === 'function' ? logger.error : logger?.log;
-    result = method?.call(logger, subject);
+    result = context === undefined ? method?.call(logger, subject) : method?.call(logger, subject, context);
   } catch (loggerError) {
     reportToConsole(loggerError, subject);
     return;

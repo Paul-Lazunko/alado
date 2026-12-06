@@ -24,6 +24,7 @@ export {
   OnFinishedHook,
   FinishedInfo,
   RouteInfo,
+  RequestLogContext,
   RateLimit,
   RouteRateLimit,
 } from '@dto';

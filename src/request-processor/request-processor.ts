@@ -16,6 +16,7 @@ import {
   HttpError,
   OnFinishedHook,
   Request,
+  RequestLogContext,
   Response,
   Route,
 } from '@dto';
@@ -253,6 +254,16 @@ function destroyStreamBody(body: any): void {
   if (body !== null && typeof body === 'object' && typeof body.destroy === 'function' && isReadableStream(body)) {
     body.destroy();
   }
+}
+
+/**
+ * The request an error was logged for: method and path, without the query string (it may carry
+ * tokens or personal data that do not belong in a log).
+ */
+export function requestLogContext(req: IncomingMessage): RequestLogContext {
+  const target: string = requestTarget(String(req.url ?? ''));
+  const end: number = target.search(/[?#]/);
+  return { method: String(req.method), path: end === -1 ? target : target.slice(0, end) };
 }
 
 /** What a request with hooks carries from its first hook to onFinished. */
@@ -682,12 +693,12 @@ export class RequestProcessor {
   ) {
     const fail = (error: unknown, clientError: AladoServerError): void => {
       stream.destroy();
-      this.logError(error as Error, clientError.statusCode);
+      this.logError(error as Error, clientError.statusCode, res.req);
       try {
         this.respondError(res, clientError, backgroundHeaders);
       } catch (e) {
         // not even the error response could be written: drop the connection, keep the process
-        this.logError(e as Error, 500);
+        this.logError(e as Error, 500, res.req);
         res.destroy();
       }
     };
@@ -708,7 +719,7 @@ export class RequestProcessor {
       const done = (error?: NodeJS.ErrnoException | null): void => {
         if (error) {
           // the client going away mid-response is not a server failure
-          this.logError(error, error.code === 'ERR_STREAM_PREMATURE_CLOSE' ? 499 : 500);
+          this.logError(error, error.code === 'ERR_STREAM_PREMATURE_CLOSE' ? 499 : 500, res.req);
         }
       };
       if (expectedBytes !== undefined && Number.isSafeInteger(expectedBytes)) {
@@ -844,11 +855,11 @@ export class RequestProcessor {
       try {
         destroyStreamBody(current.body);
         const clientError: AladoServerError = toClientError(e);
-        this.logError(e as Error, clientError.statusCode);
+        this.logError(e as Error, clientError.statusCode, request.request);
         this.respondError(res, clientError, backgroundHeaders);
       } catch (failure) {
         // not even the error response could be written: drop the connection, keep the process
-        this.logError(failure as Error, 500);
+        this.logError(failure as Error, 500, request.request);
         res.destroy();
       }
     }
@@ -953,10 +964,10 @@ export class RequestProcessor {
     try {
       const pending = hook(request, info);
       if (isThenable(pending)) {
-        pending.then(undefined, (e: unknown) => this.logError(e as Error, 500));
+        pending.then(undefined, (e: unknown) => this.logError(e as Error, 500, request.request));
       }
     } catch (e) {
-      this.logError(e as Error, 500);
+      this.logError(e as Error, 500, request.request);
     }
   }
 
@@ -968,7 +979,7 @@ export class RequestProcessor {
   public process(req: IncomingMessage, res: ServerResponse): Promise<void> {
     // a .catch on handle()'s own promise: no extra async frame on every request
     return this.handle(req, res).catch((e: unknown) => {
-      this.logError(e as Error, 500);
+      this.logError(e as Error, 500, req);
       try {
         this.respondError(res, { statusCode: 500, message: 'Internal Server Error' });
       } catch {
@@ -1253,7 +1264,7 @@ export class RequestProcessor {
             await readBody();
           }
           const authError: AladoServerError | undefined = await authenticate(context, request, (e: unknown) =>
-            this.logError(e as Error, authHandlerErrorStatus(e)),
+            this.logError(e as Error, authHandlerErrorStatus(e), req),
           );
           if (authError) {
             return this.sendError(res, request, routeHooks, authError, backgroundHeaders, label);
@@ -1332,13 +1343,13 @@ export class RequestProcessor {
             return;
           }
           const clientError = toClientError(e);
-          this.logError(e, clientError.statusCode);
+          this.logError(e, clientError.statusCode, req);
           return this.sendError(res, request, routeHooks, clientError, backgroundHeaders, label);
         }
       }
     } catch (e: any) {
       const clientError = toClientError(e);
-      this.logError(e as Error, clientError.statusCode);
+      this.logError(e as Error, clientError.statusCode, req);
       return this.sendError(res, known, routeHooks, clientError, backgroundHeaders, label);
     }
   }
@@ -1387,7 +1398,7 @@ export class RequestProcessor {
     backgroundHeaders?: Record<string, string>,
   ) {
     try {
-      this.logError(new Error(`Handler of ${route} did not answer within ${timeoutMs} ms`), 503);
+      this.logError(new Error(`Handler of ${route} did not answer within ${timeoutMs} ms`), 503, res.req);
       if (!res.headersSent) {
         // the handler may still be running: nothing more is read from this connection
         res.setHeader('Connection', 'close');
@@ -1403,11 +1414,12 @@ export class RequestProcessor {
    * is the only place their cause shows up. Errors caused by the client (4xx thrown on purpose,
    * invalid or oversized bodies, a client leaving mid-response) are logged in verbose mode only.
    */
-  protected logError(e: Error, statusCode: number) {
+  protected logError(e: Error, statusCode: number, req?: IncomingMessage) {
     if (statusCode < 500 && !this.options.verbose) {
       return;
     }
-    // sync or async, a logger that fails reports to the console and never ends the process
-    safeLog(this.options.logger, 'error', e);
+    // sync or async, a logger that fails reports to the console and never ends the process. The
+    // request it happened in goes along, so an error such as "db is down" can be traced to a route
+    safeLog(this.options.logger, 'error', e, req ? requestLogContext(req) : undefined);
   }
 }
