@@ -66,7 +66,7 @@ function validateProperty(
 ): RequestPartError | Promise<RequestPartError> {
   const { validation, transform } = definition;
   const { required, handler, error } = validation;
-  const part: any = request[key];
+  let part: any = request[key];
   const present: boolean = hasOwn(part, property);
 
   if (required && !present) {
@@ -83,6 +83,12 @@ function validateProperty(
   const input = validatorInput(key, definition, raw, request);
   const value: any = input.value;
   if (input.numeric) {
+    if (key === 'headers' && part === request.request?.headers) {
+      // request.headers is Node's own IncomingMessage.headers: the converted value goes to a copy, so
+      // the raw request keeps its string headers for anything else reading them
+      part = { ...part };
+      request.headers = part;
+    }
     part[property] = value;
   }
   // the configured error, never the exception text (it may describe internals). The exception itself

@@ -11,9 +11,10 @@ import { NumericInputType, numericInput, toNumericInput } from '../built-in/nume
 // set on a request whose body came from a form (urlencoded or multipart): its fields are text
 export const FORM_BODY: unique symbol = Symbol('alado.formBody');
 
-// parts whose values are always text, so a number has to be converted before it can be validated
+// parts whose values are always text, so a number has to be converted before it can be validated.
+// Header values are text too: number() on X-Page-Size or X-Count could never pass before
 function isTextPart(key: string, request: any): boolean {
-  return key === 'query' || key === 'path' || (key === 'body' && request?.[FORM_BODY] === true);
+  return key === 'query' || key === 'path' || key === 'headers' || (key === 'body' && request?.[FORM_BODY] === true);
 }
 
 export function validatorInput(
