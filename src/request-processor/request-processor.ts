@@ -1331,7 +1331,9 @@ export class RequestProcessor {
           await readBody();
           // Validate request
           for (const key in context.request) {
-            const result = validateRequestPart(key as keyof ContextRequest, context, request);
+            const result = validateRequestPart(key as keyof ContextRequest, context, request, (e: Error) =>
+              this.logError(e, 500, req),
+            );
             // only await when validators actually ran; a plain value needs no microtask
             let error: AladoServerError | undefined;
             if (result instanceof Promise) {

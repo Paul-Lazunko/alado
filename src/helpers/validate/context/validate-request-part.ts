@@ -24,6 +24,8 @@ export function validateRequestPart(
   key: keyof ContextRequest,
   context: Context<any>,
   request: any,
+  // gets the exception of a validator or transform that throws (the client gets the field's error)
+  onError?: (error: Error) => void,
 ): RequestPartError | Promise<RequestPartError> {
   if (nonProcessingRequestParts.has(key)) {
     return;
@@ -48,7 +50,7 @@ export function validateRequestPart(
   } else if (typeof part !== 'object' || Array.isArray(part)) {
     return { statusCode: 400, message: `Invalid request ${key}: an object is expected` };
   }
-  return validateDeclaredProperties(key, context, request);
+  return validateDeclaredProperties(key, context, request, onError);
 }
 
 /**
@@ -60,6 +62,7 @@ function validateProperty(
   property: string,
   definition: PropertyDefinition,
   request: any,
+  onError?: (error: Error) => void,
 ): RequestPartError | Promise<RequestPartError> {
   const { validation, transform } = definition;
   const { required, handler, error } = validation;
@@ -82,44 +85,57 @@ function validateProperty(
   if (input.numeric) {
     part[property] = value;
   }
-  // the configured error, never the exception text (it may describe internals)
-  const fail = (): RequestPartError => error;
+  // the configured error, never the exception text (it may describe internals). The exception itself
+  // is a bug in the validator or the transform: it goes to the logger, or it would only ever show up
+  // as a 400 the client caused
+  const report = (stage: 'validator' | 'transform', e: unknown): RequestPartError => {
+    onError?.(
+      new Error(`The ${stage} of ${key}.${property} threw: ${e instanceof Error ? e.message : String(e)}`, {
+        cause: e,
+      }),
+    );
+    return error;
+  };
   const applyTransform = (): RequestPartError | Promise<RequestPartError> => {
     if (!transform) {
       return;
     }
-    const transformed: any = transform.apply(request, [value]);
+    let transformed: any;
+    try {
+      transformed = transform.apply(request, [value]);
+    } catch (e) {
+      return report('transform', e);
+    }
     if (isThenable(transformed)) {
-      return Promise.resolve(transformed).then((v: any): RequestPartError => {
-        request[key][property] = v;
-        return undefined;
-      }, fail);
+      return Promise.resolve(transformed).then(
+        (v: any): RequestPartError => {
+          request[key][property] = v;
+          return undefined;
+        },
+        (e: unknown) => report('transform', e),
+      );
     }
     request[key][property] = transformed;
   };
   if (accepted) {
-    // a throwing transform ends as the field's error here too, not as a 500
-    try {
-      return applyTransform();
-    } catch {
-      return error;
-    }
-  }
-  try {
-    const isValid: any = handler.apply(request, [value]);
-    if (isThenable(isValid)) {
-      // a rejection or a throwing transform both end up as the configured error
-      return Promise.resolve(isValid)
-        .then((ok: any) => (ok ? applyTransform() : error))
-        .then(undefined, fail);
-    }
-    if (!isValid) {
-      return error;
-    }
     return applyTransform();
-  } catch {
+  }
+  let isValid: any;
+  try {
+    isValid = handler.apply(request, [value]);
+  } catch (e) {
+    return report('validator', e);
+  }
+  if (isThenable(isValid)) {
+    return Promise.resolve(isValid).then(
+      (ok: any) => (ok ? applyTransform() : error),
+      (e: unknown) => report('validator', e),
+    );
+  }
+  if (!isValid) {
     return error;
   }
+  return applyTransform();
 }
 
 function stripUnknownFields(key: keyof ContextRequest, context: Context<any>, request: any) {
@@ -163,6 +179,7 @@ async function finishAsync(
   properties: string[],
   index: number,
   pending: Promise<RequestPartError>,
+  onError?: (error: Error) => void,
 ): Promise<RequestPartError> {
   let error: RequestPartError = await pending;
   if (error) {
@@ -170,7 +187,13 @@ async function finishAsync(
   }
   for (let i: number = index + 1; i < properties.length; i++) {
     const property: string = properties[i];
-    error = await validateProperty(key, property, context.request[key]?.[property] as PropertyDefinition, request);
+    error = await validateProperty(
+      key,
+      property,
+      context.request[key]?.[property] as PropertyDefinition,
+      request,
+      onError,
+    );
     if (error) {
       return error;
     }
@@ -182,14 +205,15 @@ function validateDeclaredProperties(
   key: keyof ContextRequest,
   context: Context<any>,
   request: any,
+  onError?: (error: Error) => void,
 ): RequestPartError | Promise<RequestPartError> {
   const definitions: any = context.request[key];
   const properties: string[] = Object.keys(definitions);
   for (let i: number = 0; i < properties.length; i++) {
     const property: string = properties[i];
-    const result = validateProperty(key, property, definitions[property] as PropertyDefinition, request);
+    const result = validateProperty(key, property, definitions[property] as PropertyDefinition, request, onError);
     if (isThenable(result)) {
-      return finishAsync(key, context, request, properties, i, result as Promise<RequestPartError>);
+      return finishAsync(key, context, request, properties, i, result as Promise<RequestPartError>, onError);
     }
     if (result) {
       return result;
