@@ -1006,7 +1006,11 @@ export class RequestProcessor {
       const { headers, method } = req;
       // only the path is normalised: the query string reaches the parser byte for byte
       // (collapsing '//' or dropping a trailing '/' would change values such as URLs or base64 tokens)
-      const rawUrl: string = requestTarget(req.url as string);
+      const target: string = requestTarget(req.url as string);
+      // a fragment is never part of a request target (RFC 9112 3.2): clients strip it, and a raw '#'
+      // that arrives anyway would end up in the last path parameter or query value
+      const fragment: number = target.indexOf('#');
+      const rawUrl: string = fragment === -1 ? target : target.slice(0, fragment);
       const queryIndex: number = rawUrl.indexOf('?');
       const uri: string = clearRoutePath(queryIndex === -1 ? rawUrl : rawUrl.slice(0, queryIndex));
       const queryString: string = queryIndex === -1 ? '' : rawUrl.slice(queryIndex + 1);
