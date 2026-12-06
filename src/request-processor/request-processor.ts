@@ -1216,135 +1216,191 @@ export class RequestProcessor {
             return this.tooManyRequests(res, request, routeHooks, retryAfter, backgroundHeaders, label);
           }
         }
-        const stage: BodyStage = bodyStage(context);
-        let bodyRead: boolean = !bodyMethods.has(method as string) || stage === 'none';
-        const readBody = async (): Promise<void> => {
-          if (bodyRead) {
-            return;
-          }
-          bodyRead = true;
-          const r = await bodyParser(
-            req,
-            res,
-            // the route's own limit, when it sets one
-            (context.options?.maxBodySizeBytes ?? this.options.maxBodySizeBytes) as number,
-            Boolean(context.options?.allowUnknownFields) || hasKeys(context.request.files),
-            {
-              repeatedFiles: this.options.parsing?.repeatedFiles,
-              maxFilesPerField: this.options.parsing?.maxFilesPerField,
-              maxParts: this.options.parsing?.maxParts,
-              fieldNames: context.options?.allowUnknownFields ? undefined : declaredFileNames(context),
-            },
-            this.bodyDeadlines,
-          );
-          // a JSON body may be false, 0, "" or null: a value the client sent, not a missing body
-          if (r.body !== undefined) {
-            request.body = r.body;
-          } else {
-            delete request.body;
-          }
-          const rawBody: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(r, 'rawBody');
-          if (rawBody?.get) {
-            // multipart: the text is built only if something reads request.rawBody
-            Object.defineProperty(request, 'rawBody', rawBody);
-          } else if (r.rawBody) {
-            request.rawBody = r.rawBody;
-          }
-          if (r.formBody) {
-            Object.defineProperty(request, FORM_BODY, { value: true });
-          }
-          if (r.rawBodyBytes) {
-            request.rawBodyBytes = r.rawBodyBytes;
-          }
-          request.files = r.files;
-        };
-        // Authenticate
-        if (context.auth) {
-          if (stage === 'auth') {
-            await readBody();
-          }
-          const authError: AladoServerError | undefined = await authenticate(context, request, (e: unknown) =>
-            this.logError(e as Error, authHandlerErrorStatus(e), req),
-          );
-          if (authError) {
-            return this.sendError(res, request, routeHooks, authError, backgroundHeaders, label);
-          }
-        }
-        // Access control
-        if (accessControlRules(context.accessControl).length) {
-          if (stage === 'accessControl') {
-            await readBody();
-          }
-          const accessError = await accessControlChecker(context, request);
-          if (accessError) {
-            return this.sendError(res, request, routeHooks, accessError, backgroundHeaders, label);
-          }
-        }
-        await readBody();
-        // Validate request
-        for (const key in context.request) {
-          const result = validateRequestPart(key as keyof ContextRequest, context, request);
-          // only await when validators actually ran; a plain value needs no microtask
-          const error: AladoServerError | undefined = result instanceof Promise ? await result : result;
-          if (error) {
-            return this.sendError(res, request, routeHooks, error, backgroundHeaders, label);
-          }
-        }
-        // Validate request (files)
-        if (context.request.files) {
-          const error: AladoServerError | undefined = validateRequestFiles(context, request);
-          if (error) {
-            return this.sendError(res, request, routeHooks, error, backgroundHeaders, label);
-          }
-        }
-        // set once the handler took longer than handlerTimeoutMs and the 503 went out: whatever the
-        // handler does afterwards, a late rejection included, is ignored
+        // handlerTimeoutMs covers everything the request waits for after routing except receiving its
+        // body (bodyIdleTimeoutMs covers that): an auth handler, an access-control handler or an async
+        // validator that never settles is answered with 503 like a handler, instead of holding the
+        // request (and stop()) for good. The clock starts at the first step that is awaited, so a
+        // request answered synchronously costs nothing; once the 503 went out (timedOut), whatever the
+        // steps do afterwards is ignored
         let timedOut: boolean = false;
-        try {
-          const before: BeforeHandlerHook[] | undefined = hooks?.beforeHandler;
-          const routeBefore: BeforeHandlerHook[] | undefined = routeHooks?.beforeHandler;
-          const pending: Response<any> | Promise<Response<any>> =
-            before === undefined && routeBefore === undefined
-              ? handler(request)
-              : this.callWithHooks(before, routeBefore, request, handler, `${method} ${uri || '/'}`);
-          const deadlines: DeadlineTracker | undefined = this.handlerDeadlines;
-          let response: Response<any>;
-          if (deadlines && isThenable(pending)) {
-            // a deadline in the shared tracker, not a timer per request (one cost alado about 15% of a
-            // small route); its callback answers the 503 itself, so the handler is not wrapped either
-            const deadline: Deadline = deadlines.add(() => {
+        let deadline: Deadline | undefined;
+        const deadlines: DeadlineTracker | undefined = this.handlerDeadlines;
+        const startClock = (): void => {
+          if (deadlines !== undefined && deadline === undefined) {
+            deadline = deadlines.add(() => {
               timedOut = true;
               this.answerHandlerTimeout(
                 res,
                 `${method} ${uri || '/'}`,
                 this.options.handlerTimeoutMs as number,
                 backgroundHeaders,
+                req,
               );
             });
-            try {
-              response = await pending;
-            } finally {
-              deadlines.remove(deadline);
-            }
-            if (timedOut) {
-              // the 503 went out: a stream body the handler returned late is never read, so its file
-              // (or socket) is closed here instead of staying open
-              destroyStreamBody((response as Response<any> | undefined)?.body);
+          }
+        };
+        const stopClock = (): void => {
+          if (deadline !== undefined) {
+            (deadlines as DeadlineTracker).remove(deadline);
+            deadline = undefined;
+          }
+        };
+        try {
+          const stage: BodyStage = bodyStage(context);
+          let bodyRead: boolean = !bodyMethods.has(method as string) || stage === 'none';
+          const readBody = async (): Promise<void> => {
+            if (bodyRead) {
               return;
             }
-          } else {
-            // no limit, or a handler that answered synchronously
-            response = isThenable(pending) ? await pending : pending;
+            bodyRead = true;
+            // the time the body takes to arrive is the client's: not counted against handlerTimeoutMs
+            const running: boolean = deadline !== undefined;
+            stopClock();
+            let r: any;
+            try {
+              r = await bodyParser(
+                req,
+                res,
+                // the route's own limit, when it sets one
+                (context.options?.maxBodySizeBytes ?? this.options.maxBodySizeBytes) as number,
+                Boolean(context.options?.allowUnknownFields) || hasKeys(context.request.files),
+                {
+                  repeatedFiles: this.options.parsing?.repeatedFiles,
+                  maxFilesPerField: this.options.parsing?.maxFilesPerField,
+                  maxParts: this.options.parsing?.maxParts,
+                  fieldNames: context.options?.allowUnknownFields ? undefined : declaredFileNames(context),
+                },
+                this.bodyDeadlines,
+              );
+            } finally {
+              if (running) {
+                startClock();
+              }
+            }
+            // a JSON body may be false, 0, "" or null: a value the client sent, not a missing body
+            if (r.body !== undefined) {
+              request.body = r.body;
+            } else {
+              delete request.body;
+            }
+            const rawBody: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(r, 'rawBody');
+            if (rawBody?.get) {
+              // multipart: the text is built only if something reads request.rawBody
+              Object.defineProperty(request, 'rawBody', rawBody);
+            } else if (r.rawBody) {
+              request.rawBody = r.rawBody;
+            }
+            if (r.formBody) {
+              Object.defineProperty(request, FORM_BODY, { value: true });
+            }
+            if (r.rawBodyBytes) {
+              request.rawBodyBytes = r.rawBodyBytes;
+            }
+            request.files = r.files;
+          };
+          // Authenticate
+          if (context.auth) {
+            if (stage === 'auth') {
+              await readBody();
+            }
+            startClock();
+            const authError: AladoServerError | undefined = await authenticate(context, request, (e: unknown) =>
+              this.logError(e as Error, authHandlerErrorStatus(e), req),
+            );
+            if (timedOut) {
+              return;
+            }
+            if (authError) {
+              return this.sendError(res, request, routeHooks, authError, backgroundHeaders, label);
+            }
           }
-          assertHandlerResponse(response, `${method} ${uri || '/'}`);
-          return this.send(res, request, routeHooks, response, backgroundHeaders, label);
-        } catch (e: any) {
+          // Access control
+          if (accessControlRules(context.accessControl).length) {
+            if (stage === 'accessControl') {
+              await readBody();
+            }
+            startClock();
+            const accessError = await accessControlChecker(context, request);
+            if (timedOut) {
+              return;
+            }
+            if (accessError) {
+              return this.sendError(res, request, routeHooks, accessError, backgroundHeaders, label);
+            }
+          }
+          await readBody();
+          // Validate request
+          for (const key in context.request) {
+            const result = validateRequestPart(key as keyof ContextRequest, context, request);
+            // only await when validators actually ran; a plain value needs no microtask
+            let error: AladoServerError | undefined;
+            if (result instanceof Promise) {
+              startClock();
+              error = await result;
+              if (timedOut) {
+                return;
+              }
+            } else {
+              error = result;
+            }
+            if (error) {
+              return this.sendError(res, request, routeHooks, error, backgroundHeaders, label);
+            }
+          }
+          // Validate request (files)
+          if (context.request.files) {
+            const error: AladoServerError | undefined = validateRequestFiles(context, request);
+            if (error) {
+              return this.sendError(res, request, routeHooks, error, backgroundHeaders, label);
+            }
+          }
+          try {
+            const before: BeforeHandlerHook[] | undefined = hooks?.beforeHandler;
+            const routeBefore: BeforeHandlerHook[] | undefined = routeHooks?.beforeHandler;
+            const pending: Response<any> | Promise<Response<any>> =
+              before === undefined && routeBefore === undefined
+                ? handler(request)
+                : this.callWithHooks(before, routeBefore, request, handler, `${method} ${uri || '/'}`);
+            let response: Response<any>;
+            if (deadlines && isThenable(pending)) {
+              // a deadline in the shared tracker, not a timer per request (one cost alado about 15% of a
+              // small route); its callback answers the 503 itself, so the handler is not wrapped either
+              startClock();
+              try {
+                response = await pending;
+              } finally {
+                stopClock();
+              }
+              if (timedOut) {
+                // the 503 went out: a stream body the handler returned late is never read, so its file
+                // (or socket) is closed here instead of staying open
+                destroyStreamBody((response as Response<any> | undefined)?.body);
+                return;
+              }
+            } else {
+              // no limit, or a handler that answered synchronously
+              stopClock();
+              response = isThenable(pending) ? await pending : pending;
+            }
+            assertHandlerResponse(response, `${method} ${uri || '/'}`);
+            return this.send(res, request, routeHooks, response, backgroundHeaders, label);
+          } catch (e: any) {
+            if (timedOut) {
+              return;
+            }
+            const clientError = toClientError(e);
+            this.logError(e, clientError.statusCode, req);
+            return this.sendError(res, request, routeHooks, clientError, backgroundHeaders, label);
+          }
+        } catch (e) {
           if (timedOut) {
+            // the 503 went out: a step that failed afterwards has no one left to answer
             return;
           }
-          const clientError = toClientError(e);
-          this.logError(e, clientError.statusCode, req);
-          return this.sendError(res, request, routeHooks, clientError, backgroundHeaders, label);
+          throw e;
+        } finally {
+          // whatever ended the request (an answer, an error), its deadline must not fire later
+          stopClock();
         }
       }
     } catch (e: any) {
@@ -1396,9 +1452,10 @@ export class RequestProcessor {
     route: string,
     timeoutMs: number,
     backgroundHeaders?: Record<string, string>,
+    req?: IncomingMessage,
   ) {
     try {
-      this.logError(new Error(`Handler of ${route} did not answer within ${timeoutMs} ms`), 503, res.req);
+      this.logError(new Error(`Handler of ${route} did not answer within ${timeoutMs} ms`), 503, req ?? res.req);
       if (!res.headersSent) {
         // the handler may still be running: nothing more is read from this connection
         res.setHeader('Connection', 'close');
