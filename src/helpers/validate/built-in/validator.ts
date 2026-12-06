@@ -61,8 +61,12 @@ function every(results: Array<boolean | Promise<boolean>>): boolean | Promise<bo
   return (results as boolean[]).every(Boolean);
 }
 
-// domain labels cannot contain dots, so the pattern can only match one way (linear time)
-const emailRegExp: RegExp = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
+// dot-separated atoms on both sides of the @: no empty atom (a leading, trailing or doubled dot in the
+// local part is not an address), no control character (a NUL or an escape sequence would travel into
+// mail headers and logs) and none of the characters RFC 5322 reserves outside quotes: ()<>[]:;\\,".
+// An atom cannot contain a dot or an @, so the pattern can only match one way (linear time)
+const emailAtom: string = '[^\\s@.()<>\\[\\]:;\\\\,"\\u0000-\\u001f\\u007f]+';
+const emailRegExp: RegExp = new RegExp(`^${emailAtom}(?:\\.${emailAtom})*@${emailAtom}(?:\\.${emailAtom})+$`);
 
 // Infinity is not a number a client can mean: JSON has no literal for it, but 1e999 parses to it
 const isNumeric = (v: unknown): v is number | bigint =>
@@ -233,7 +237,8 @@ class Validator {
   email(): Validator {
     this.describe({ format: 'email' });
     // capped at the RFC 5321 maximum length, so no input can make it expensive
-    return this.add((v) => typeof v === 'string' && v.length <= 254 && emailRegExp.test(v));
+    // and a local part of at most 64 characters (RFC 5321 4.5.3.1.1)
+    return this.add((v) => typeof v === 'string' && v.length <= 254 && v.indexOf('@') <= 64 && emailRegExp.test(v));
   }
   uuid(): Validator {
     this.describe({ format: 'uuid' });
