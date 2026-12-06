@@ -49,6 +49,11 @@ export function parseNumber(text: string): number | undefined {
     if (!Number.isFinite(value)) {
       return undefined;
     }
+    // too small for a number (1e-400): it would arrive as 0, a value the client never sent, as a value
+    // too large would arrive as Infinity
+    if (value === 0 && /[1-9]/.test(text.split(/[eE]/)[0])) {
+      return undefined;
+    }
     if (decimalInteger.test(text) && !Number.isSafeInteger(value)) {
       return undefined;
     }
