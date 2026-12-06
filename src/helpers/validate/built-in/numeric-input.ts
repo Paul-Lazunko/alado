@@ -3,6 +3,9 @@
  * validate.bigint() carries this marker, and such a value is converted before it is validated.
  */
 export const numericInput: unique symbol = Symbol.for('alado.numericInput');
+// on an array validator whose items() validator converts text: each item of a repeated query key or
+// form field (?ids=1&ids=2) is converted the same way
+export const numericItemsInput: unique symbol = Symbol.for('alado.numericItemsInput');
 
 // 'boolean': the text "true" or "false" (a checkbox, ?active=true), the only other type text can carry
 export type NumericInputType = 'number' | 'bigint' | 'boolean';

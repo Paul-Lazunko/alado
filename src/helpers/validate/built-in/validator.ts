@@ -1,4 +1,4 @@
-import { NumericInputType, numericInput } from './numeric-input';
+import { NumericInputType, numericInput, numericItemsInput } from './numeric-input';
 import { isRequiredValidator, requiredInput } from './required-input';
 import { ValidatorSchema, schemaOfValidator, validatorSchema } from './validator-schema';
 
@@ -69,9 +69,16 @@ const isNumeric = (v: unknown): v is number | bigint =>
   (typeof v === 'number' && Number.isFinite(v)) || typeof v === 'bigint';
 
 // lets the request validation convert a query or path string first (see numeric-input.ts)
-function markNumericInput<T extends object>(fn: T, type: NumericInputType | undefined): T {
+function markNumericInput<T extends object>(
+  fn: T,
+  type: NumericInputType | undefined,
+  itemsType?: NumericInputType,
+): T {
   if (type) {
     Object.defineProperty(fn, numericInput, { value: type });
+  }
+  if (itemsType) {
+    Object.defineProperty(fn, numericItemsInput, { value: itemsType });
   }
   return fn;
 }
@@ -126,6 +133,8 @@ class Validator {
   private _required = false;
   private _nullable = false;
   private numericType?: NumericInputType;
+  // the conversion items() asks for its items, when its validator has one
+  private itemsType?: NumericInputType;
   // what the rules say about a valid value, for the OpenAPI document (see validator-schema.ts)
   private schema: ValidatorSchema = {};
   private lower?: Bound;
@@ -406,6 +415,7 @@ class Validator {
 
   items(fn: ValidatorFn): Validator {
     const item: ValidatorFn = directCall(fn);
+    this.itemsType = this.itemsType || (fn as any)?.[numericInput];
     this.describe({ type: this.schema.type ?? 'array', items: schemaOfValidator(fn) ?? {} });
     return this.add((v) => Array.isArray(v) && everyItem(v, item));
   }
@@ -496,7 +506,7 @@ class Validator {
     };
     const built = async (input: any, root?: any): Promise<boolean> => run(input, root);
     Object.defineProperty(built, direct, { value: run });
-    return this.markSchema(markRequired(markNumericInput(built, this.numericType), required));
+    return this.markSchema(markRequired(markNumericInput(built, this.numericType, this.itemsType), required));
   }
 
   // Same semantics as build(), but returns a plain boolean. Throws if any rule
@@ -527,7 +537,7 @@ class Validator {
       }
       return true;
     };
-    return this.markSchema(markRequired(markNumericInput(built, this.numericType), required));
+    return this.markSchema(markRequired(markNumericInput(built, this.numericType, this.itemsType), required));
   }
 }
 

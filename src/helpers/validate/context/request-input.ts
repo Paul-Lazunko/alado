@@ -1,6 +1,6 @@
 import { ContextRequest, PropertyDefinition } from '@dto';
 import { parseJson } from '../../parser/json-parser';
-import { NumericInputType, numericInput, toNumericInput } from '../built-in/numeric-input';
+import { NumericInputType, numericInput, numericItemsInput, toNumericInput } from '../built-in/numeric-input';
 
 /**
  * The value a declared validator sees. Query and path values, and the fields of a form body, are
@@ -29,6 +29,15 @@ export function validatorInput(
   if (numericType && typeof value === 'string' && isTextPart(key, request)) {
     value = toNumericInput(numericType, value);
     numeric = typeof value !== 'string';
+  }
+  const itemsType: NumericInputType | undefined = (definition.validation?.handler as any)?.[numericItemsInput];
+  if (itemsType && Array.isArray(value) && isTextPart(key, request)) {
+    // a repeated query key or form field gives an array of strings: items(number()) gets them converted
+    const converted: unknown[] = value.map((item: unknown) => toNumericInput(itemsType, item));
+    if (converted.some((item: unknown, i: number) => item !== (value as unknown[])[i])) {
+      value = converted;
+      numeric = true;
+    }
   }
   if (definition.isJSON && typeof value === 'string') {
     try {
