@@ -403,6 +403,16 @@ export async function bodyParser(
   if (charset && !utf8Charsets.has(charset) && mime !== ContentType.FORM_DATA && !binary) {
     throw { statusCode: 415, message: 'Unsupported charset' } as AladoServerError;
   }
+  // the client waits for this before sending the body (see the server's checkContinue listener): only
+  // now, after every check that can refuse the request, is the body asked for
+  const writeContinue = (res as OutgoingMessage & { writeContinue?: () => void }).writeContinue;
+  if (
+    typeof writeContinue === 'function' &&
+    !res.headersSent &&
+    String(req.headers.expect || '').toLowerCase() === '100-continue'
+  ) {
+    writeContinue.call(res);
+  }
   if (mime === ContentType.FORM_DATA) {
     const boundary: string | null = multipartBoundary(req.headers['content-type'] as string);
     // The body is needed as one Buffer. Joining all chunks at the end holds it twice (chunks plus the
