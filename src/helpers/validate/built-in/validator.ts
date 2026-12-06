@@ -181,6 +181,8 @@ class Validator {
     return this.add((v) => typeof v === 'bigint');
   }
   boolean(): Validator {
+    // query, path, header and form values are text: "true" and "false" are converted
+    this.numericType = this.numericType || 'boolean';
     this.describe({ type: 'boolean' });
     return this.add((v) => typeof v === 'boolean');
   }

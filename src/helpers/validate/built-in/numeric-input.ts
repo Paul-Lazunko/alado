@@ -4,7 +4,8 @@
  */
 export const numericInput: unique symbol = Symbol.for('alado.numericInput');
 
-export type NumericInputType = 'number' | 'bigint';
+// 'boolean': the text "true" or "false" (a checkbox, ?active=true), the only other type text can carry
+export type NumericInputType = 'number' | 'bigint' | 'boolean';
 
 // digit groups may be separated by single underscores, as in JavaScript literals: 1_000_000
 const decimal: RegExp = /^[+-]?(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d(?:_?\d)*)?$/;
@@ -70,6 +71,9 @@ export function parseBigInt(text: string): bigint | undefined {
 export function toNumericInput(type: NumericInputType, value: unknown): unknown {
   if (typeof value !== 'string') {
     return value;
+  }
+  if (type === 'boolean') {
+    return value === 'true' ? true : value === 'false' ? false : value;
   }
   const parsed: number | bigint | undefined = type === 'number' ? parseNumber(value) : parseBigInt(value);
   return parsed === undefined ? value : parsed;
