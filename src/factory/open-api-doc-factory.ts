@@ -158,6 +158,28 @@ function propertySchema(definition: any): any {
   return schema;
 }
 
+// per document: operationId -> the operation ("get /items") that has it
+const operationIds: WeakMap<object, Map<string, string>> = new WeakMap();
+
+/**
+ * An operationId must be unique in a document (OpenAPI 3.0, Operation Object): two operations with
+ * the same one made it invalid, and client generators fail on it or drop one of them. A repeated one
+ * gets a suffix, as repeated schema names do: list, list_2, ...
+ */
+function uniqueOperationId(openApiDocObject: object, operationId: string, owner: string): string {
+  let owners: Map<string, string> | undefined = operationIds.get(openApiDocObject);
+  if (!owners) {
+    owners = new Map();
+    operationIds.set(openApiDocObject, owners);
+  }
+  let id: string = operationId;
+  for (let n: number = 2; owners.has(id) && owners.get(id) !== owner; n++) {
+    id = `${operationId}_${n}`;
+  }
+  owners.set(id, owner);
+  return id;
+}
+
 export function openApiDocFactory(
   openApiMethod: string,
   openApiRoute: string,
@@ -171,6 +193,13 @@ export function openApiDocFactory(
   // both are optional in a Context (the router fills in `request` only after this runs)
   const openApiDoc = context.options?.openApiDoc;
   openApiDocObject.paths[openApiRoute][openApiMethod] = { ...openApiDoc, parameters: [] };
+  if (typeof openApiDoc?.operationId === 'string') {
+    openApiDocObject.paths[openApiRoute][openApiMethod].operationId = uniqueOperationId(
+      openApiDocObject,
+      openApiDoc.operationId,
+      `${openApiMethod} ${openApiRoute}`,
+    );
+  }
   const { title } = context;
   const alternatives: RequestAuthentication[][] = authAlternatives(context.auth);
   if (alternatives.length) {
