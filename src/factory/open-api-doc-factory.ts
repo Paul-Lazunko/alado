@@ -313,8 +313,8 @@ type DocumentedError = { statusCode: number; message: string };
 
 /**
  * The error answers alado itself gives for a route, from its declarations: the configured error of
- * every auth strategy that can refuse a request. Without them a generated client only knew the
- * declared success response.
+ * every auth strategy that can refuse a request, and of every validated field and file. Without them
+ * a generated client only knew the declared success response.
  */
 function errorsOf(context: Context<any>): DocumentedError[] {
   const errors: DocumentedError[] = [];
@@ -322,6 +322,44 @@ function errorsOf(context: Context<any>): DocumentedError[] {
     for (const strategy of alternative) {
       if (strategy.required !== false && strategy.error) {
         errors.push(strategy.error);
+      }
+    }
+  }
+  const { headers, query, path, body, files } = context.request || {};
+  for (const part of [
+    headers,
+    query,
+    path,
+    body,
+  ]) {
+    for (const name in part) {
+      const error: DocumentedError | undefined = (part as Record<string, any>)[name]?.validation?.error;
+      if (error) {
+        errors.push(error);
+      }
+    }
+  }
+  for (const name in files) {
+    const file: Record<string, any> = (files as Record<string, any>)[name] || {};
+    for (const [
+      declared,
+      error,
+    ] of [
+      [
+        file.required,
+        file.requiredError,
+      ],
+      [
+        file.maxSize,
+        file.maxSizeError,
+      ],
+      [
+        file.mimetypes,
+        file.mimetypeError,
+      ],
+    ]) {
+      if (declared && error) {
+        errors.push(error);
       }
     }
   }
