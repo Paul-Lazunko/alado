@@ -511,6 +511,7 @@ export class RequestProcessor {
   private corsStatic?: Record<string, string>;
   private swaggerJsonPath: string = '';
   private readonly serverSetsNoSniff: boolean;
+  private readonly serverSetsCacheControl: boolean;
   private swaggerJson?: string;
   private swaggerJsonRevision: number = -1;
   private corsMethods: WeakMap<string[], { count: number; value: string }> = new WeakMap();
@@ -540,6 +541,9 @@ export class RequestProcessor {
     this.serverSetsNoSniff = Object.keys(requestProcessorOptions.headers || {}).some(
       (name: string) => name.toLowerCase() === NO_SNIFF_HEADER,
     );
+    this.serverSetsCacheControl = Object.keys(requestProcessorOptions.headers || {}).some(
+      (name: string) => name.toLowerCase() === 'cache-control',
+    );
     if (requestProcessorOptions.openApiDoc?.enable) {
       const swaggerUiDirectory: string = swaggerUiAssetPath();
       // the document is served under the docs route, so it never takes a path of the API at the root
@@ -555,6 +559,19 @@ export class RequestProcessor {
         this.swaggerJsonPath,
       );
     }
+  }
+
+  /**
+   * Cache-Control of a docs response. The Swagger UI files only change with the swagger-ui-dist
+   * version: a browser keeps them for a day instead of downloading the 1.5 MB bundle on every visit.
+   * The page, its initializer and the document change with the API: always revalidated. A
+   * Cache-Control set in the server's `headers` is kept as it is.
+   */
+  protected docsCaching(staticFile: boolean): Record<string, string> {
+    if (this.serverSetsCacheControl) {
+      return {};
+    }
+    return { 'Cache-Control': staticFile ? 'public, max-age=86400' : 'no-cache' };
   }
 
   /** The OpenAPI document as JSON text, serialised again only after a route was registered. */
@@ -1083,7 +1100,11 @@ export class RequestProcessor {
         if (pathname === this.swaggerJsonPath) {
           return this.respond(
             res,
-            { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: this.openApiJson() },
+            {
+              statusCode: 200,
+              headers: { 'Content-Type': 'application/json', ...this.docsCaching(false) },
+              body: this.openApiJson(),
+            },
             docsHeaders,
           );
         }
@@ -1092,7 +1113,7 @@ export class RequestProcessor {
             res,
             {
               statusCode: 200,
-              headers: { 'Content-Type': 'text/html; charset=utf-8' },
+              headers: { 'Content-Type': 'text/html; charset=utf-8', ...this.docsCaching(false) },
               body: this.swaggerIndex,
             },
             docsHeaders,
@@ -1103,7 +1124,7 @@ export class RequestProcessor {
             res,
             {
               statusCode: 200,
-              headers: { 'Content-Type': 'application/javascript; charset=utf-8' },
+              headers: { 'Content-Type': 'application/javascript; charset=utf-8', ...this.docsCaching(false) },
               body: this.swaggerInitializer,
             },
             docsHeaders,
@@ -1116,7 +1137,7 @@ export class RequestProcessor {
             res,
             {
               statusCode: 200,
-              headers: { 'Content-Type': swaggerContentTypes[extension] },
+              headers: { 'Content-Type': swaggerContentTypes[extension], ...this.docsCaching(true) },
               body: createReadStream(join(swaggerUiAssetPath(), swaggerFile)),
             },
             docsHeaders,
