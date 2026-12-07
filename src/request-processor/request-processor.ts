@@ -1168,7 +1168,14 @@ export class RequestProcessor {
             known.route = route.info;
           }
           const response: Response<any> = await route.handler({ request: req, origin } as Request);
-          return this.respond(res, response, backgroundHeaders);
+          // OPTIONS asks which methods a path accepts (RFC 9110 9.3.7): Allow answers it for any client,
+          // also one that is not a browser and sends no Origin (CORS headers mean nothing to it)
+          const allowed: HttpMethod[] = router.methodsFor(uri);
+          return this.respond(
+            res,
+            allowed.length ? { ...response, headers: { ...response.headers, Allow: allowed.join(', ') } } : response,
+            backgroundHeaders,
+          );
         }
 
         const { context, handler, path } = route;
