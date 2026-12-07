@@ -94,6 +94,16 @@ export const defaultOpenApiDocObject: any = {
       },
       '429': {
         description: 'Too many requests',
+        // every 429 alado sends carries it (rateLimit): clients generated from the document can read it
+        headers: {
+          'Retry-After': {
+            description: 'Seconds to wait before the next request is let through',
+            schema: {
+              type: 'integer',
+              minimum: 1,
+            },
+          },
+        },
         content: {
           'application/json': {
             schema: {
