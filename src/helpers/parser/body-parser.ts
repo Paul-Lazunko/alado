@@ -65,8 +65,12 @@ export function charsetOf(contentType: string | undefined): string | undefined {
 type PartHeaders = { name: string | null; filename: string | null; mimetype: string | null };
 type MultipartFile = { name: string; mimetype: string; filename: string; content: Buffer };
 
-const partNameRegExp: RegExp = /(?:^|[;\s])name="([^"]*)"/i;
-const partFilenameRegExp: RegExp = /(?:^|[;\s])filename="([^"]*)"/i;
+// a quoted string may hold an escaped quote: curl sends name="a\"b" for a field named a"b. Only \" is
+// unescaped (see unquote): browsers on Windows sent full paths with bare backslashes (C:\Users\cv.pdf)
+const partNameRegExp: RegExp = /(?:^|[;\s])name="((?:[^"\\]|\\.)*)"/i;
+const partFilenameRegExp: RegExp = /(?:^|[;\s])filename="((?:[^"\\]|\\.)*)"/i;
+
+const unquote = (value: string): string => value.replace(/\\"/g, '"');
 // filename*=UTF-8''r%C3%A9sum%C3%A9.pdf (RFC 6266 4.3, RFC 8187): the form some clients send for a
 // name outside ASCII, alone or next to filename=
 const partExtendedFilenameRegExp: RegExp = /(?:^|[;\s])filename\*=([^;\r\n]*)/i;
@@ -138,11 +142,12 @@ export function parsePartHeaders(headers: string): PartHeaders {
   // filename* wins over filename when both are sent (RFC 6266 4.3); alone, it still names a file part:
   // without it such a part was taken for a text field
   const extended: string | null = extendedFilename(disposition);
-  const plainFilename: string | null = filename ? Buffer.from(filename[1], 'latin1').toString('utf8') : null;
+  const plainFilename: string | null = filename ? Buffer.from(unquote(filename[1]), 'latin1').toString('utf8') : null;
   const rawFilename: string | null = extended ?? plainFilename;
   const mimetype: RegExpExecArray | null = partContentTypeRegExp.exec(headers);
   return {
-    name: name && name[1] ? withoutControlChars(Buffer.from(name[1], 'latin1').toString('utf8')) || null : null,
+    name:
+      name && name[1] ? withoutControlChars(Buffer.from(unquote(name[1]), 'latin1').toString('utf8')) || null : null,
     filename: rawFilename !== null ? fileBasename(withoutControlChars(rawFilename)) : null,
     // the media type alone, lower-cased: "Text/Plain; charset=utf-8" is the type text/plain
     mimetype: mimetype && mediaType(mimetype[1]) ? mediaType(mimetype[1]) : null,
