@@ -306,13 +306,17 @@ export function xmlParser(xmlInput: string): XmlObject {
     const hasAttrs: boolean = Object.keys(dataAttrs).length > 0;
 
     if (selfClosing === '/') {
-      const value: XmlObject = { '@ns': namespaceUri as unknown as string };
-      if (hasAttrs) {
-        value['@attrs'] = dataAttrs;
+      // <b/> is the same element as <b></b> (XML 1.0, 3.1): without attributes, both are the empty
+      // string, so a validator sees the same value whichever way the client wrote it
+      if (!hasAttrs) {
+        return [
+          localName,
+          '',
+        ];
       }
       return [
         localName,
-        value,
+        { '@ns': namespaceUri as unknown as string, '@attrs': dataAttrs },
       ];
     }
 
