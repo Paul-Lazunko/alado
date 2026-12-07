@@ -306,4 +306,59 @@ export function openApiDocFactory(
   if (context.response) {
     documentResponse(openApiMethod, openApiRoute, context, openApiDocObject);
   }
+  documentErrors(openApiDocObject.paths[openApiRoute][openApiMethod], errorsOf(context));
+}
+
+type DocumentedError = { statusCode: number; message: string };
+
+/**
+ * The error answers alado itself gives for a route, from its declarations: the configured error of
+ * every auth strategy that can refuse a request. Without them a generated client only knew the
+ * declared success response.
+ */
+function errorsOf(context: Context<any>): DocumentedError[] {
+  const errors: DocumentedError[] = [];
+  for (const alternative of authAlternatives(context.auth)) {
+    for (const strategy of alternative) {
+      if (strategy.required !== false && strategy.error) {
+        errors.push(strategy.error);
+      }
+    }
+  }
+  return errors;
+}
+
+/**
+ * Adds an error response per status (its messages as the description, the shared Error schema as the
+ * body). A status the route documents itself keeps its own response.
+ */
+function documentErrors(operation: any, errors: DocumentedError[]): void {
+  const byStatus: Map<string, Set<string>> = new Map();
+  for (const { statusCode, message } of errors) {
+    if (typeof statusCode !== 'number' || statusCode < 400 || statusCode > 599) {
+      continue;
+    }
+    const status: string = String(statusCode);
+    const messages: Set<string> = byStatus.get(status) ?? new Set<string>();
+    if (typeof message === 'string' && message) {
+      messages.add(message);
+    }
+    byStatus.set(status, messages);
+  }
+  if (!byStatus.size) {
+    return;
+  }
+  operation.responses = operation.responses || {};
+  for (const [
+    status,
+    messages,
+  ] of byStatus) {
+    if (operation.responses[status] !== undefined) {
+      continue;
+    }
+    operation.responses[status] = {
+      description: [...messages].join('; ') || `${status} response`,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } },
+    };
+  }
 }
