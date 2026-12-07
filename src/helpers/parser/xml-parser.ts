@@ -123,6 +123,30 @@ export function xmlParser(xmlInput: string): XmlObject {
     }
   }
 
+  // a processing instruction (<?target data?>) carries nothing for the data: it is skipped wherever
+  // XML allows one, before and after the root element and inside elements (XML 1.0, 2.6)
+  function skipProcessingInstruction(): boolean {
+    if (!xml.startsWith('<?', pos)) {
+      return false;
+    }
+    const end: number = xml.indexOf('?>', pos + 2);
+    if (end === -1) {
+      throw new Error(`Unterminated processing instruction at position ${pos}`);
+    }
+    pos = end + 2;
+    return true;
+  }
+
+  // whitespace and the markup allowed around the root element
+  function skipMisc(): void {
+    for (;;) {
+      skipWhitespace();
+      if (!skipProcessingInstruction()) {
+        return;
+      }
+    }
+  }
+
   function parseAttributes(tagContent: string): { [key: string]: string } {
     const attrs: { [key: string]: string } = {};
     const seen: Set<string> = new Set();
@@ -294,6 +318,9 @@ export function xmlParser(xmlInput: string): XmlObject {
       }
 
       if (xml[pos] === '<') {
+        if (skipProcessingInstruction()) {
+          continue;
+        }
         if (xml.slice(pos, pos + 9) === '<![CDATA[') {
           const end = xml.indexOf(']]>', pos);
           if (end === -1) {
@@ -369,12 +396,16 @@ export function xmlParser(xmlInput: string): XmlObject {
 
   const rootScope: NamespaceScope = { defaultUri: null, prefixes: Object.create(null) };
   const root: XmlObject = {};
-  if (xml[0] !== '<') {
+  skipMisc();
+  if (pos >= xml.length) {
+    return {};
+  }
+  if (xml[pos] !== '<') {
     throw new Error('Text before the root element');
   }
   const rootElement = parseElement(rootScope);
-  // a document has exactly one root (comments and <?xml ...?> declarations were removed above)
-  skipWhitespace();
+  // a document has exactly one root (comments were removed above; processing instructions are skipped)
+  skipMisc();
   if (pos < xml.length) {
     throw new Error(`Content after the root element at position ${pos}`);
   }
