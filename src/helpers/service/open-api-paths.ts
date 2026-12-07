@@ -19,12 +19,33 @@ export function swaggerUiAssetPath(): string {
   return assetPath;
 }
 
-/** Web assets directly inside swagger-ui-dist: the only files ever served (not package.json, README, LICENSE). */
+// what the docs page loads (index.html and the initializer), and the OAuth2 redirect page Swagger UI
+// opens for "Authorize". The package holds more: other bundles, index.js, absolute-path.js and
+// megabytes of source maps, none of which the page needs, so none of which an API should publish
+const pageFiles: ReadonlySet<string> = new Set([
+  'index.html',
+  'index.css',
+  'swagger-ui.css',
+  'swagger-ui-bundle.js',
+  'swagger-ui-standalone-preset.js',
+  'swagger-initializer.js',
+  'favicon-16x16.png',
+  'favicon-32x32.png',
+  'oauth2-redirect.html',
+  'oauth2-redirect.js',
+]);
+
+/** The files of the docs page that swagger-ui-dist has: the only files ever served. */
 export function swaggerUiFileNames(): Set<string> {
   if (fileNames === undefined) {
     fileNames = new Set(
       readdirSync(swaggerUiAssetPath(), { withFileTypes: true })
-        .filter((entry) => entry.isFile() && swaggerContentTypes[entry.name.slice(entry.name.lastIndexOf('.') + 1)])
+        .filter(
+          (entry) =>
+            entry.isFile() &&
+            pageFiles.has(entry.name) &&
+            swaggerContentTypes[entry.name.slice(entry.name.lastIndexOf('.') + 1)],
+        )
         .map((entry) => entry.name),
     );
   }
