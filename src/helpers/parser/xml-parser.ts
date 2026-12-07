@@ -111,7 +111,8 @@ export function xmlParser(xmlInput: string): XmlObject {
 
   // the <?xml ...?> declaration is a processing instruction like the others, skipped where it stands:
   // removing every "<?xml...?>" in the text also removed it from CDATA sections, which are data
-  xml = removeSections(xml, '<!--', '-->', false);
+  // comments are skipped where they stand (skipComment): removing every "<!--...-->" in the text
+  // also removed them from CDATA sections, which are data
   xml = xml.trim();
 
   if (!xml) {
@@ -138,11 +139,23 @@ export function xmlParser(xmlInput: string): XmlObject {
     return true;
   }
 
+  function skipComment(): boolean {
+    if (!xml.startsWith('<!--', pos)) {
+      return false;
+    }
+    const end: number = xml.indexOf('-->', pos + 4);
+    if (end === -1) {
+      throw new Error(`Unterminated comment at position ${pos}`);
+    }
+    pos = end + 3;
+    return true;
+  }
+
   // whitespace and the markup allowed around the root element
   function skipMisc(): void {
     for (;;) {
       skipWhitespace();
-      if (!skipProcessingInstruction()) {
+      if (!skipProcessingInstruction() && !skipComment()) {
         return;
       }
     }
@@ -319,7 +332,7 @@ export function xmlParser(xmlInput: string): XmlObject {
       }
 
       if (xml[pos] === '<') {
-        if (skipProcessingInstruction()) {
+        if (skipProcessingInstruction() || skipComment()) {
           continue;
         }
         if (xml.slice(pos, pos + 9) === '<![CDATA[') {
@@ -405,7 +418,7 @@ export function xmlParser(xmlInput: string): XmlObject {
     throw new Error('Text before the root element');
   }
   const rootElement = parseElement(rootScope);
-  // a document has exactly one root (comments were removed above; processing instructions are skipped)
+  // a document has exactly one root (comments and processing instructions are skipped)
   skipMisc();
   if (pos < xml.length) {
     throw new Error(`Content after the root element at position ${pos}`);
