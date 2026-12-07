@@ -67,6 +67,36 @@ type MultipartFile = { name: string; mimetype: string; filename: string; content
 
 const partNameRegExp: RegExp = /(?:^|[;\s])name="([^"]*)"/i;
 const partFilenameRegExp: RegExp = /(?:^|[;\s])filename="([^"]*)"/i;
+// filename*=UTF-8''r%C3%A9sum%C3%A9.pdf (RFC 6266 4.3, RFC 8187): the form some clients send for a
+// name outside ASCII, alone or next to filename=
+const partExtendedFilenameRegExp: RegExp = /(?:^|[;\s])filename\*=([^;\r\n]*)/i;
+
+/** The value of filename*=, decoded, or null when it is missing or not UTF-8 / ISO-8859-1 percent-encoding. */
+function extendedFilename(disposition: string): string | null {
+  const match: RegExpExecArray | null = partExtendedFilenameRegExp.exec(disposition);
+  if (!match) {
+    return null;
+  }
+  const value: string = match[1].trim();
+  const first: number = value.indexOf("'");
+  const second: number = first === -1 ? -1 : value.indexOf("'", first + 1);
+  if (second === -1) {
+    return null;
+  }
+  const charset: string = value.slice(0, first).toLowerCase();
+  const encoded: string = value.slice(second + 1);
+  try {
+    if (charset === 'utf-8') {
+      return decodeURIComponent(encoded);
+    }
+    if (charset === 'iso-8859-1') {
+      return encoded.replace(/%([0-9a-fA-F]{2})/g, (_: string, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    }
+  } catch {
+    // malformed percent-encoding: as if it was not there
+  }
+  return null;
+}
 const partDispositionRegExp: RegExp = /^content-disposition:([^\r\n]*)$/im;
 const partContentTypeRegExp: RegExp = /^content-type:([^\r\n]*)$/im;
 // C0 controls, DEL and C1 controls: a NUL makes fs calls throw, ESC and CSI (\x1b, \x9b) start terminal
@@ -105,10 +135,15 @@ export function parsePartHeaders(headers: string): PartHeaders {
   const disposition: string = partDispositionRegExp.exec(headers)?.[1] ?? '';
   const name: RegExpExecArray | null = partNameRegExp.exec(disposition);
   const filename: RegExpExecArray | null = partFilenameRegExp.exec(disposition);
+  // filename* wins over filename when both are sent (RFC 6266 4.3); alone, it still names a file part:
+  // without it such a part was taken for a text field
+  const extended: string | null = extendedFilename(disposition);
+  const plainFilename: string | null = filename ? Buffer.from(filename[1], 'latin1').toString('utf8') : null;
+  const rawFilename: string | null = extended ?? plainFilename;
   const mimetype: RegExpExecArray | null = partContentTypeRegExp.exec(headers);
   return {
     name: name && name[1] ? withoutControlChars(Buffer.from(name[1], 'latin1').toString('utf8')) || null : null,
-    filename: filename ? fileBasename(withoutControlChars(Buffer.from(filename[1], 'latin1').toString('utf8'))) : null,
+    filename: rawFilename !== null ? fileBasename(withoutControlChars(rawFilename)) : null,
     // the media type alone, lower-cased: "Text/Plain; charset=utf-8" is the type text/plain
     mimetype: mimetype && mediaType(mimetype[1]) ? mediaType(mimetype[1]) : null,
   };
