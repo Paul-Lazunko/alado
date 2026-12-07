@@ -109,7 +109,8 @@ export function xmlParser(xmlInput: string): XmlObject {
   let xml: string = xmlInput;
   let pos: number = 0;
 
-  xml = xml.replace(/<\?xml[^?]*\?>/g, '');
+  // the <?xml ...?> declaration is a processing instruction like the others, skipped where it stands:
+  // removing every "<?xml...?>" in the text also removed it from CDATA sections, which are data
   xml = removeSections(xml, '<!--', '-->', false);
   xml = xml.trim();
 
