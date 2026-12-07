@@ -1,4 +1,5 @@
 import { CorsOptions } from '@options';
+import { validateOrigin } from '../validate/alado-options/validate-alado-options';
 
 type OriginSetting = string | string[];
 
@@ -18,13 +19,44 @@ function originSetting(cors: CorsOptions, onError?: (error: unknown) => void): O
       (typeof value === 'string' && value) ||
       (Array.isArray(value) && value.every((origin) => typeof origin === 'string' && origin))
     ) {
-      return value as OriginSetting;
+      return wellFormedOrigins(value as OriginSetting, onError);
     }
     onError?.(new Error('AladoServerOptions.cors.allowedOrigin() should return an origin or a list of origins'));
   } catch (e) {
     onError?.(e);
   }
   return undefined;
+}
+
+// the malformed origins a function returned that were reported already: each is logged once, not on
+// every request (bounded, so a function returning ever new values cannot grow it without end)
+const reportedOrigins: Set<string> = new Set();
+const MAX_REPORTED_ORIGINS: number = 1000;
+
+/**
+ * The origins of a function's answer that can match a browser's Origin. A static setting is checked
+ * at startup; a function's answer only now: "https://app.example.com/" or a capital letter could never
+ * match, so every request from that site was refused with nothing pointing at the cause. Such an
+ * entry is left out and reported (once) through `onError`.
+ */
+function wellFormedOrigins(setting: OriginSetting, onError?: (error: unknown) => void): OriginSetting | undefined {
+  const origins: string[] = Array.isArray(setting) ? setting : [setting];
+  const kept: string[] = [];
+  for (const origin of origins) {
+    try {
+      validateOrigin(origin);
+      kept.push(origin);
+    } catch (e) {
+      if (!reportedOrigins.has(origin) && reportedOrigins.size < MAX_REPORTED_ORIGINS) {
+        reportedOrigins.add(origin);
+        onError?.(new Error((e as Error).message.replace('cors.allowedOrigin', 'cors.allowedOrigin()')));
+      }
+    }
+  }
+  if (!kept.length) {
+    return undefined;
+  }
+  return Array.isArray(setting) ? kept : kept[0];
 }
 
 function allowedOrigins(setting: OriginSetting): string[] {

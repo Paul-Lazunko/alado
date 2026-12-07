@@ -21,7 +21,7 @@ const originRegExp: RegExp = /^[a-z][a-z0-9+.-]*:\/\/[^/?#\s]+$/;
  * and it is compared as text: "https://app.example.com/" or "https://App.Example.com" could never
  * match, so every request from that site would be refused with nothing pointing at the setting.
  */
-function validateOrigin(origin: string) {
+export function validateOrigin(origin: string) {
   if (origin === '*' || origin === 'null') {
     return;
   }
