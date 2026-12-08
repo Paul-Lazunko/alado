@@ -94,6 +94,13 @@ export function rateLimitClient(ip: string | undefined): string {
   return `${network}::/64`;
 }
 
+/**
+ * Milliseconds on a clock that never goes back. Date.now() follows the system clock, which NTP or an
+ * administrator can set back: every count then belonged to a window "in the future" and was reset,
+ * letting every client through again.
+ */
+const monotonicNow = (): number => performance.timeOrigin + performance.now();
+
 type Entry = {
   // the window the counts belong to: Math.floor(time / windowMs)
   index: number;
@@ -134,7 +141,7 @@ export class RateLimiter {
    * Counts a request of `key` and returns 0, or, when it is over the limit, does not count it and
    * returns the whole seconds after which a request would be let through (at least 1).
    */
-  public hit(key: string, now: number = Date.now()): number {
+  public hit(key: string, now: number = monotonicNow()): number {
     const windowMs: number = this.windowMs;
     const index: number = Math.floor(now / windowMs);
     const elapsed: number = now - index * windowMs;
