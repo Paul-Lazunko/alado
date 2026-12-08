@@ -197,6 +197,10 @@ function validateMaxBodySize(options: AladoServerOptions) {
   ) {
     throw new Error('AladoServerOptions.maxBodySizeBytes should be a positive number');
   }
+  // a body has a whole number of bytes: 1.5 or 1e6 + 0.5 was a limit no body could be exactly at
+  if (options.maxBodySizeBytes !== undefined && !Number.isInteger(options.maxBodySizeBytes)) {
+    throw new Error('AladoServerOptions.maxBodySizeBytes should be a whole number of bytes');
+  }
 }
 
 /**

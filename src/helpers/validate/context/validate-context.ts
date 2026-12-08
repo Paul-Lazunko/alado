@@ -230,6 +230,9 @@ export function validateContextOptions(context: Context<any>, useApiDoc?: boolea
     ) {
       throw new Error(`Context.options.maxBodySizeBytes should be a number from 0, 0 for no limit`);
     }
+    if (maxBodySizeBytes !== undefined && !Number.isInteger(maxBodySizeBytes)) {
+      throw new Error(`Context.options.maxBodySizeBytes should be a whole number of bytes`);
+    }
     if (useApiDoc && !context?.options?.isHidden) {
       if (typeof context.options.openApiDoc !== 'object' && context.options?.openApiDoc) {
         throw new Error(`Context.options.openApiDoc should be an object`);
