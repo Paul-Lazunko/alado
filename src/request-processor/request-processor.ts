@@ -443,18 +443,21 @@ export function clientIp(req: IncomingMessage, trustProxy?: boolean | number): s
  * `Access-Control-Allow-Origin` instead of going out next to it (two values make browsers refuse
  * the response). Names are only folded when more than one source has headers, the rare case.
  */
+// a header value, or the values of a header sent more than once (Set-Cookie)
+type HeaderValues = Record<string, string | string[]>;
+
 export function mergeHeaders(
   server: Record<string, string> | undefined,
   cors: Record<string, string> | undefined,
-  handler: Record<string, string> | undefined,
-): Record<string, string> {
-  const headers: Record<string, string> = {};
+  handler: HeaderValues | undefined,
+): HeaderValues {
+  const headers: HeaderValues = {};
   const hasServer: boolean = hasKeys(server);
   const hasCors: boolean = hasKeys(cors);
   const hasHandler: boolean = hasKeys(handler);
   if ((hasServer ? 1 : 0) + (hasCors ? 1 : 0) + (hasHandler ? 1 : 0) <= 1) {
     // one source (the common case): a plain copy, the caller adds headers to it
-    const only: Record<string, string> | undefined = hasHandler ? handler : hasCors ? cors : server;
+    const only: HeaderValues | undefined = hasHandler ? handler : hasCors ? cors : server;
     for (const name in only) {
       headers[name] = only[name];
     }
@@ -474,7 +477,7 @@ export function mergeHeaders(
         delete headers[previous];
       }
       spelling.set(lower, name);
-      headers[name] = (source as Record<string, string>)[name];
+      headers[name] = (source as HeaderValues)[name];
     }
   }
   return headers;
@@ -484,7 +487,7 @@ export function mergeHeaders(
  * Adds a Vary token without dropping one the handler set: every spelling of the header name
  * (Vary, vary, ...) is folded into a single Vary header, the handler's tokens first.
  */
-function mergeVary(headers: Record<string, string>, token: string) {
+function mergeVary(headers: HeaderValues, token: string) {
   const tokens: string[] = [];
   for (const name of Object.keys(headers)) {
     if (name.length === 4 && name.toLowerCase() === 'vary') {
@@ -596,8 +599,8 @@ export class RequestProcessor {
       destroyStreamBody(body);
       body = undefined;
     }
-    const responseHeaders: Record<string, string> = response.headers || {};
-    const headers: Record<string, string> = mergeHeaders(this.options.headers, backgroundHeaders, responseHeaders);
+    const responseHeaders: HeaderValues = response.headers || {};
+    const headers: HeaderValues = mergeHeaders(this.options.headers, backgroundHeaders, responseHeaders);
     let contentType: string | undefined;
     let hasContentLength: boolean = false;
     // the Content-Length the handler set, checked against the body below
@@ -611,7 +614,8 @@ export class RequestProcessor {
       const length: number = name.length;
       const lower: string = length === 12 || length === 14 || length === 17 || length === 22 ? name.toLowerCase() : '';
       if (lower === 'content-type' && contentType === undefined) {
-        contentType = responseHeaders[name];
+        const value: string | string[] = responseHeaders[name];
+        contentType = Array.isArray(value) ? value[0] : value;
       } else if (lower === 'content-length' || lower === 'transfer-encoding') {
         hasContentLength = true;
         if (lower === 'content-length') {
@@ -702,7 +706,7 @@ export class RequestProcessor {
   protected sendStream(
     res: ServerResponse,
     statusCode: number,
-    headers: Record<string, string>,
+    headers: HeaderValues,
     stream: Readable,
     backgroundHeaders?: Record<string, string>,
     // the Content-Length the handler set: the stream has to be exactly that long

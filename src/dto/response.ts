@@ -7,6 +7,7 @@ export type Response<T> = {
   entity?: string;
   description?: string;
   statusCode: number;
-  headers?: Record<string, string>;
+  // a list for a header sent more than once: Set-Cookie with one cookie per value (RFC 6265 3)
+  headers?: Record<string, string | string[]>;
   body?: T | ResponseError;
 };
