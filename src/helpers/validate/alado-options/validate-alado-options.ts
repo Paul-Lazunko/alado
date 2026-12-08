@@ -199,6 +199,21 @@ function validateMaxBodySize(options: AladoServerOptions) {
   }
 }
 
+/**
+ * `host` and `backlog` go to server.listen(): a host that is not a string (a number, an empty
+ * string) and a negative or fractional backlog were accepted, then listened on an address or with a
+ * queue length nobody asked for, or failed only when start() ran.
+ */
+function validateListenOptions(options: AladoServerOptions) {
+  const { host, backlog } = options;
+  if (host !== undefined && (typeof host !== 'string' || !host.trim())) {
+    throw new Error('AladoServerOptions.host should be a non-empty string: an IP address or a host name');
+  }
+  if (backlog !== undefined && (typeof backlog !== 'number' || !Number.isInteger(backlog) || backlog < 0)) {
+    throw new Error('AladoServerOptions.backlog should be a whole number from 0 (0 for the default)');
+  }
+}
+
 function validateTrustProxy(options: AladoServerOptions) {
   const { trustProxy } = options;
   if (
@@ -251,6 +266,7 @@ function validateHandlerTimeout(options: AladoServerOptions) {
 export function validateAladoOptions(options: AladoServerOptions) {
   const { port, cors, openApiDoc, logger, verbose, maxBodySizeBytes } = options;
   validatePort(port);
+  validateListenOptions(options);
   validateCors(cors);
   validateOpenApiDoc(openApiDoc);
   validateHeaders(options.headers);
