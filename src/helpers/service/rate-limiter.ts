@@ -101,6 +101,9 @@ export function rateLimitClient(ip: string | undefined): string {
  */
 const monotonicNow = (): number => performance.timeOrigin + performance.now();
 
+// entries visited per new key while a removal pass is spread out (see makeRoom)
+const SWEEP_BATCH: number = 1000;
+
 type Entry = {
   // the window the counts belong to: Math.floor(time / windowMs)
   index: number;
@@ -126,6 +129,16 @@ export class RateLimiter {
   private readonly entries: Map<string, Entry> = new Map<string, Entry>();
   // the window in which unused entries were last removed
   private swept: number = -1;
+  // a removal pass still under way: where it is in the entries, and the window it removes for
+  private sweeping?: {
+    entries: IterableIterator<
+      [
+        string,
+        Entry,
+      ]
+    >;
+    index: number;
+  };
 
   constructor(requests: number, windowMs: number, maxKeys: number = defaultRateLimitMaxKeys) {
     this.requests = requests;
@@ -171,17 +184,52 @@ export class RateLimiter {
     return Math.max(1, Math.ceil(waitMs / 1000));
   }
 
+  /** Removes entries unused since before window `index - 1`, at most `limit`; true when done. */
+  private sweepFrom(
+    entries: IterableIterator<
+      [
+        string,
+        Entry,
+      ]
+    >,
+    index: number,
+    limit: number,
+  ): boolean {
+    for (let visited: number = 0; visited < limit; visited++) {
+      const next: IteratorResult<
+        [
+          string,
+          Entry,
+        ]
+      > = entries.next();
+      if (next.done) {
+        return true;
+      }
+      const [
+        key,
+        entry,
+      ] = next.value;
+      if (entry.index < index - 1) {
+        this.entries.delete(key);
+      }
+    }
+    return false;
+  }
+
   private makeRoom(index: number): void {
     if (index !== this.swept) {
       this.swept = index;
-      for (const [
-        key,
-        entry,
-      ] of this.entries) {
-        if (entry.index < index - 1) {
-          this.entries.delete(key);
-        }
+      if (this.entries.size <= SWEEP_BATCH) {
+        this.sweepFrom(this.entries.entries(), index, Infinity);
+        this.sweeping = undefined;
+      } else {
+        // one pass over 100 000 keys blocked the event loop for about 16 ms, once per window: the
+        // pass is spread over the new keys that arrive, a batch each
+        this.sweeping = { entries: this.entries.entries(), index };
       }
+    }
+    if (this.sweeping !== undefined && this.sweepFrom(this.sweeping.entries, this.sweeping.index, SWEEP_BATCH)) {
+      this.sweeping = undefined;
     }
     if (this.entries.size >= this.maxKeys) {
       const first = this.entries.keys().next();
