@@ -42,6 +42,8 @@ export class AladoServer {
   private backlog: number;
   private readonly logger?: AladoServerLogger;
   private readonly lifecycle: ServerLifecycle = { stopping: false };
+  // listen() was called and the server is not listening yet (the address is being looked up or bound)
+  private starting: boolean = false;
 
   constructor(options: AladoServerOptions) {
     if (!options.cors) {
@@ -164,6 +166,7 @@ export class AladoServer {
     }
     if (cb) {
       const onError = (error: Error): void => {
+        this.starting = false;
         this.server.removeListener('listening', onListening);
         cb(error);
       };
@@ -175,6 +178,10 @@ export class AladoServer {
       this.server.once('listening', onListening);
     }
     this.lifecycle.stopping = false;
+    this.starting = true;
+    this.server.once('listening', () => {
+      this.starting = false;
+    });
     return this.server.listen(this.port, this.host, this.backlog);
   }
 
@@ -185,6 +192,22 @@ export class AladoServer {
    * wait for keepAliveTimeout.
    */
   public stop(cb?: (error?: Error) => void): Server {
+    if (this.starting && !this.listening) {
+      // start() is still binding: stopped now, the server would start listening right after and keep
+      // the port, while `cb` said it had stopped. Stopped once it listens (or once binding fails)
+      const onListening = (): void => {
+        this.server.removeListener('error', onError);
+        this.stop(cb);
+      };
+      const onError = (): void => {
+        this.server.removeListener('listening', onListening);
+        this.starting = false;
+        cb?.();
+      };
+      this.server.once('listening', onListening);
+      this.server.once('error', onError);
+      return this.server;
+    }
     if (this.listening) {
       this.lifecycle.stopping = true;
       return this.server.close(cb);
