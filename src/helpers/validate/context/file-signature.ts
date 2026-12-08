@@ -57,6 +57,22 @@ const signatures: Record<string, (head: Buffer) => boolean> = {
 };
 
 // bytes needed to check every signature above
+// names clients and older software use for the same formats: their content is checked against the
+// same signature. Unknown to the table, they were let through without any check
+const aliases: Record<string, string> = {
+  'image/jpg': 'image/jpeg',
+  'image/pjpeg': 'image/jpeg',
+  'image/x-png': 'image/png',
+  'application/x-pdf': 'application/pdf',
+  'application/x-zip-compressed': 'application/zip',
+  'application/x-zip': 'application/zip',
+};
+
+const signatureOf = (mimetype: string): ((head: Buffer) => boolean) | undefined => {
+  const type: string = mimetype.toLowerCase();
+  return signatures[aliases[type] ?? type];
+};
+
 export const FILE_SIGNATURE_BYTES: number = 16;
 
 // first bytes of each uploaded file, kept out of the public file object
@@ -64,10 +80,10 @@ export const uploadedFileHeads: WeakMap<object, Buffer> = new WeakMap();
 
 /** true when the type has no known signature, or the content starts with it */
 export function matchesFileSignature(mimetype: string, head: Buffer | undefined): boolean {
-  const check = signatures[mimetype.toLowerCase()];
+  const check = signatureOf(mimetype);
   return !check || (head !== undefined && check(head));
 }
 
 export function hasFileSignature(mimetype: string): boolean {
-  return Boolean(signatures[mimetype.toLowerCase()]);
+  return Boolean(signatureOf(mimetype));
 }
