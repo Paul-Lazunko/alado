@@ -124,9 +124,42 @@ export function gitAdd(dir: string, paths: string[]): void {
   }
 }
 
+/** One argument for cmd.exe: quoted when it has a space or a character cmd reads, inner quotes doubled. */
+function windowsArgument(value: string): string {
+  return value && !/[\s"&|<>^()%!,;=]/.test(value) ? value : `"${value.replace(/"/g, '""')}"`;
+}
+
+/**
+ * How to spawn `command` with `args`. On Windows npm and the project's prettier are .cmd files, which
+ * need a shell; with shell: true Node joined the arguments with spaces as they were, so a project path
+ * with a space ("C:\Users\Jane Doe\api") reached the command as two arguments, and Node 24 warns
+ * about passing arguments to a shell (DEP0190). There the whole command line is built here, each part
+ * quoted for cmd.exe, and given without separate arguments. Elsewhere no shell is used.
+ */
+export function spawnCommand(
+  command: string,
+  args: string[],
+  platform: NodeJS.Platform = process.platform,
+): { command: string; args: string[]; shell: boolean } {
+  if (platform !== 'win32') {
+    return { command, args, shell: false };
+  }
+  return {
+    command: [
+      command,
+      ...args,
+    ]
+      .map(windowsArgument)
+      .join(' '),
+    args: [],
+    shell: true,
+  };
+}
+
 /** Runs a command with its output shown; a failure is an error naming it. */
 export function run(cwd: string, command: string, args: string[]): void {
-  const result = spawnSync(command, args, { cwd, stdio: 'inherit', shell: process.platform === 'win32' });
+  const spawned = spawnCommand(command, args);
+  const result = spawnSync(spawned.command, spawned.args, { cwd, stdio: 'inherit', shell: spawned.shell });
   if (result.status !== 0) {
     throw new Error(`${command} ${args.join(' ')} failed in ${cwd}`);
   }
@@ -138,21 +171,14 @@ export function format(root: string, paths: string[], output: Output): void {
   if (!paths.length || !existsSync(bin)) {
     return;
   }
-  const result = spawnSync(
-    bin,
-    [
-      '--write',
-      '--ignore-unknown',
-      '--log-level',
-      'warn',
-      ...paths,
-    ],
-    {
-      cwd: root,
-      stdio: 'inherit',
-      shell: process.platform === 'win32',
-    },
-  );
+  const spawned = spawnCommand(bin, [
+    '--write',
+    '--ignore-unknown',
+    '--log-level',
+    'warn',
+    ...paths,
+  ]);
+  const result = spawnSync(spawned.command, spawned.args, { cwd: root, stdio: 'inherit', shell: spawned.shell });
   if (result.status !== 0) {
     output.log('  prettier could not format the files: run npm run format');
   }
