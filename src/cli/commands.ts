@@ -154,6 +154,10 @@ export function init(path: string | undefined, options: CommandOptions): void {
   if (outer && options.repo) {
     throw new Error(`${root} is inside the git repository ${outer}: --repo cannot add a remote there`);
   }
+  // no repository URL starts with '-': such a value is a mistyped option, refused before anything is written
+  if (options.repo !== undefined && (!options.repo.trim() || options.repo.trim().startsWith('-'))) {
+    throw new Error(`--repo "${options.repo}" is not a repository URL: nothing was written`);
+  }
   const modules: string[] = nameList(options.modules);
   const auths: string[] = nameList(options.authentications);
   const accessControls: string[] = nameList(options.accessControls);

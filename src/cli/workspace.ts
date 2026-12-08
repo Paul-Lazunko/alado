@@ -103,9 +103,11 @@ export function gitInit(dir: string, repo?: string): void {
     '--quiet',
   ]);
   if (repo) {
+    // after "--": a value starting with '-' is the URL, never read as an option of git remote add
     git(dir, [
       'remote',
       'add',
+      '--',
       'origin',
       repo,
     ]);
