@@ -44,6 +44,8 @@ export class AladoServer {
   private readonly lifecycle: ServerLifecycle = { stopping: false };
   // listen() was called and the server is not listening yet (the address is being looked up or bound)
   private starting: boolean = false;
+  // stop() was called and the server has not closed yet: requests that were running are being answered
+  private closing: boolean = false;
 
   constructor(options: AladoServerOptions) {
     if (!options.cors) {
@@ -208,8 +210,18 @@ export class AladoServer {
       this.server.once('error', onError);
       return this.server;
     }
+    if (this.closing) {
+      // the server stops listening at once but closes only when the requests that were running are
+      // answered: a second stop() is called back then too, not while they still run
+      this.server.once('close', () => cb?.());
+      return this.server;
+    }
     if (this.listening) {
       this.lifecycle.stopping = true;
+      this.closing = true;
+      this.server.once('close', () => {
+        this.closing = false;
+      });
       return this.server.close(cb);
     }
     if (cb) {
