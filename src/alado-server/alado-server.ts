@@ -12,7 +12,7 @@ import {
   defaultBodyIdleTimeoutMs,
   DEFAULT_ID,
 } from '@const';
-import { AladoServerOptions, ServerLifecycle } from '@options';
+import { AladoServerOptions, CorsOptions, OpenApiDoc, ServerLifecycle } from '@options';
 import { AladoServerLogger, Context, Response } from '@dto';
 import { Router } from '@router';
 import { httpServerFactory } from '@factory';
@@ -47,13 +47,15 @@ export class AladoServer {
   // stop() was called and the server has not closed yet: requests that were running are being answered
   private closing: boolean = false;
 
-  constructor(options: AladoServerOptions) {
-    if (!options.cors) {
-      options.cors = { enable: false };
-    }
-    if (!options.openApiDoc) {
-      options.openApiDoc = { enable: false };
-    }
+  constructor(serverOptions: AladoServerOptions) {
+    // the defaults and the normalised docs route go to a copy: the caller's object was changed in
+    // place (cors and openApiDoc added, openApiDoc.route rewritten), which showed up wherever the same
+    // object was used again, e.g. to compare it or to create another server
+    const options: AladoServerOptions & { cors: CorsOptions; openApiDoc: OpenApiDoc } = {
+      ...serverOptions,
+      cors: serverOptions.cors || { enable: false },
+      openApiDoc: serverOptions.openApiDoc ? { ...serverOptions.openApiDoc } : { enable: false },
+    };
     validateAladoOptions(options);
     this.appId = options.appId || DEFAULT_ID;
     if (options.openApiDoc?.route) {
