@@ -16,6 +16,19 @@ type RequestPartError = { statusCode: number; message: string } | undefined;
 const hasOwn = (target: any, property: string): boolean =>
   target !== null && target !== undefined && Object.prototype.hasOwnProperty.call(target, property);
 
+/**
+ * The request part a converted or transformed value is written to. request.headers starts as Node's
+ * own IncomingMessage.headers: written in place, a transform (trim, lower-case, a lookup) changed the
+ * raw request too, for every hook, logger or library reading it. Headers are copied on the first
+ * write, so the raw request keeps what the client sent.
+ */
+function writablePart(request: any, key: keyof ContextRequest): any {
+  if (key === 'headers' && request.headers === request.request?.headers) {
+    request.headers = { ...request.headers };
+  }
+  return request[key];
+}
+
 function isThenable(value: any): value is PromiseLike<any> {
   return value !== null && typeof value === 'object' && typeof value.then === 'function';
 }
@@ -83,12 +96,7 @@ function validateProperty(
   const input = validatorInput(key, definition, raw, request);
   const value: any = input.value;
   if (input.numeric) {
-    if (key === 'headers' && part === request.request?.headers) {
-      // request.headers is Node's own IncomingMessage.headers: the converted value goes to a copy, so
-      // the raw request keeps its string headers for anything else reading them
-      part = { ...part };
-      request.headers = part;
-    }
+    part = writablePart(request, key);
     part[property] = value;
   }
   // the configured error, never the exception text (it may describe internals). The exception itself
@@ -115,13 +123,13 @@ function validateProperty(
     if (isThenable(transformed)) {
       return Promise.resolve(transformed).then(
         (v: any): RequestPartError => {
-          request[key][property] = v;
+          writablePart(request, key)[property] = v;
           return undefined;
         },
         (e: unknown) => report('transform', e),
       );
     }
-    request[key][property] = transformed;
+    writablePart(request, key)[property] = transformed;
   };
   if (accepted) {
     return applyTransform();
