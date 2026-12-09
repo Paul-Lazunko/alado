@@ -556,9 +556,13 @@ export async function bodyParser(
           const counts: Map<string, number> = new Map();
           for (const file of files) {
             let key: string = file.name.trim();
-            // name[] asks for a list (with repeatedFiles: 'array'), like a query or form field
-            const listed: boolean = repeatedFiles === 'array' && key.length > 2 && key.endsWith('[]');
-            if (listed) {
+            // name[] asks for a list (with repeatedFiles: 'array'), like a query or form field. With
+            // 'last' it is still the field `name` (one file, the last one), as name[] is for a text
+            // field: browsers send name[] for <input type="file" name="docs[]">, and the file was
+            // dropped as an undeclared field
+            const bracketed: boolean = key.length > 2 && key.endsWith('[]');
+            const listed: boolean = repeatedFiles === 'array' && bracketed;
+            if (bracketed) {
               key = key.slice(0, -2);
             }
             // a file named __proto__ would otherwise replace the prototype of request.files; a field
