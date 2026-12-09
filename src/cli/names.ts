@@ -39,3 +39,27 @@ export function nameList(value: string | undefined): string[] {
     .map(kebabCase);
   return [...new Set(names)];
 }
+
+/**
+ * The npm package name of a new project, from its folder (or the name its package.json already has):
+ * lower case, runs of characters npm does not allow replaced by '-'. Folders such as "My Project",
+ * "api.v2" or "2024-api" made alado init fail with "is not a valid name", the rule for module names.
+ */
+export function packageName(value: string): string {
+  const name: string = value
+    .replace(/^@[^/]+\//, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[._-]+|[._-]+$/g, '')
+    .slice(0, 214);
+  return name || 'alado-api';
+}
+
+/** The words of a package name, capitalised and joined: "api.v2" -> "ApiV2", for titles. */
+export function packageTitle(name: string): string {
+  return name
+    .split(/[^a-zA-Z0-9]+/)
+    .filter(Boolean)
+    .map((word: string) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join('');
+}

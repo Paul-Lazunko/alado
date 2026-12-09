@@ -1,4 +1,4 @@
-import { camelCase, kebabCase, pascalCase } from './names';
+import { camelCase, kebabCase, packageTitle, pascalCase } from './names';
 
 export type IdType = 'uuid' | 'objectId' | 'integer' | 'string';
 
@@ -53,7 +53,8 @@ export function packageJson(
 ): { content: string; kept: string[] } {
   const kept: string[] = [];
   const pkg: Record<string, any> = { ...existing };
-  pkg.name ??= kebabCase(name);
+  // a valid package name already (packageName)
+  pkg.name ??= name;
   pkg.version ??= '1.0.0';
   if (!existing.name) {
     pkg.private ??= true;
@@ -289,7 +290,7 @@ export const serverOptions: AladoServerOptions = {
     enable: true,
     route: '/docs',
     info: {
-      title: '${pascalCase(name).replace(/'/g, "\\'")} API',
+      title: '${packageTitle(name).replace(/'/g, "\\'")} API',
       description: '',
       version: '1.0.0',
     },

@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
 
 import { dtoSource } from './dto-template';
-import { kebabCase, nameList, pascalCase } from './names';
+import { kebabCase, nameList, packageName, pascalCase } from './names';
 import {
   IdType,
   accessControlSource,
@@ -149,7 +149,7 @@ export function init(path: string | undefined, options: CommandOptions): void {
       );
     }
   }
-  const name: string = kebabCase(existing?.name ? String(existing.name).replace(/^@[^/]+\//, '') : basename(root));
+  const name: string = packageName(existing?.name ? String(existing.name) : basename(root));
   const outer: string | undefined = existsSync(root) ? gitRoot(root) : undefined;
   if (outer && options.repo) {
     throw new Error(`${root} is inside the git repository ${outer}: --repo cannot add a remote there`);
