@@ -1,6 +1,6 @@
 {
   "name": "alado",
-  "version": "3.13.50",
+  "version": "3.13.51",
   "description": "Fast, lightweight, robust framework for HTTP applications written in Node.js",
   "keywords": [
     "HTTP",
@@ -49,7 +49,7 @@
   "bugs": {
     "url": "https://github.com/databikers/alado/issues"
   },
-  "homepage": "https://github.com/databikers/alado",
+  "homepage": "https://alado.tech",
   "engines": {
     "node": ">=22.0.0"
   },
