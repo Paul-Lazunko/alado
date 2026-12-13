@@ -589,7 +589,10 @@ export class RequestProcessor {
 
   protected respond(res: ServerResponse, response: Response<any>, backgroundHeaders?: Record<string, string>) {
     let responseBody: any;
-    const { statusCode } = response;
+    // as Node reads it (and as assertHandlerResponse accepted it): '204' and 204.5 are 204. Compared as
+    // they were, such a status missed the checks below and went out with a Content-Type and a
+    // Content-Length for a body that 204 and 304 never carry
+    const statusCode: number = (response.statusCode as number) | 0;
     // bytes in an ArrayBuffer or a view of one (Float32Array, DataView, ...) are sent as they are:
     // JSON.stringify would turn an ArrayBuffer into {} and a typed array into {"0":...,"1":...}
     let body: any = binaryBody(response.body);
