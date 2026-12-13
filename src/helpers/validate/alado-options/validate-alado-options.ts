@@ -1,7 +1,7 @@
 import { AladoServerOptions, CorsOptions, OpenApiDoc, OpenApiDocInfo } from '@options';
 import { AladoServerLogger } from '@dto';
 import { validateHeaderName, validateHeaderValue } from 'http';
-import { validateSecurityHeaders } from '../../service/security-headers';
+import { framingHeaders, validateSecurityHeaders } from '../../service/security-headers';
 
 function validatePort(port: number) {
   if (typeof port !== 'number') {
@@ -121,18 +121,6 @@ function validateOpenApiDoc(openApiDoc: OpenApiDoc | undefined) {
     }
   }
 }
-
-// headers that say where a message ends or what happens to the connection: alado and Node set them
-// for each response. One value for every response would contradict the body it goes out with
-const framingHeaders: Set<string> = new Set([
-  'content-length',
-  'transfer-encoding',
-  'connection',
-  'keep-alive',
-  'upgrade',
-  'te',
-  'trailer',
-]);
 
 /**
  * `headers` go out with every response. A name or value Node refuses (a line break, a space in the
