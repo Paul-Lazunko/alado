@@ -91,6 +91,20 @@ function validateCors(cors: CorsOptions | undefined) {
         if (!Array.isArray(cors[key]) || cors[key].some((item) => typeof item !== 'string')) {
           throw new Error(`AladoServerOptions.cors.${key} should be an array of string`);
         }
+        // the list is joined into one response header: a name Node refuses (a line break, a space, an
+        // empty string) made writeHead() throw, so every response of the API was a 500
+        for (const item of cors[key]) {
+          if (item === '*') {
+            continue;
+          }
+          try {
+            validateHeaderName(item);
+          } catch {
+            throw new Error(
+              `AladoServerOptions.cors.${key}: ${JSON.stringify(item)} is not a header name (letters, digits and "-", or "*")`,
+            );
+          }
+        }
         break;
     }
   }
