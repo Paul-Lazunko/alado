@@ -251,9 +251,27 @@ export function validateContextOptions(context: Context<any>, useApiDoc?: boolea
   }
 }
 
+const contextKeys: readonly string[] = [
+  'title',
+  'auth',
+  'accessControl',
+  'hooks',
+  'rateLimit',
+  'options',
+  'request',
+  'response',
+];
+
 export function validateContext(context: Context<any>, useApiDoc?: boolean) {
   if (!context || typeof context !== 'object') {
     throw new Error(`Context should be an object`);
+  }
+  // a name that is not a property was ignored: `acessControl` or `Auth` registered the route without
+  // its rules, open to every request, and nothing said so
+  for (const key of Object.keys(context)) {
+    if (!contextKeys.includes(key)) {
+      throw new Error(`Context.${key} is not a property of a route context: use ${contextKeys.join(', ')}`);
+    }
   }
   if (!context.title) {
     throw new Error(`Context.title is required property`);
