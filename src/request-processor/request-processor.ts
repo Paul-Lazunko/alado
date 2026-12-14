@@ -505,6 +505,27 @@ function mergeVary(headers: HeaderValues, token: string) {
   headers.Vary = values.join(', ');
 }
 
+/**
+ * Access-Control-Allow-Methods of a preflight: the methods of the route that answered it, then every
+ * other method the path is served for. One path can be served by routes registered under different
+ * spellings (`/Users` and `/users` with caseSensitiveRoutes: false) or shapes (`PUT /users/:id` also
+ * answers `/users/me`, next to `GET /users/me`); each such route only knew its own methods, so the
+ * preflight left the others out and browsers blocked requests the server would have answered. HEAD is
+ * listed only where a HEAD route exists, as before: browsers never ask for it.
+ */
+export function preflightMethods(own: string | undefined, served: readonly string[]): string {
+  const methods: string[] = (own || HttpMethod.OPTIONS)
+    .split(',')
+    .map((method: string) => method.trim())
+    .filter(Boolean);
+  for (const method of served) {
+    if (method !== HttpMethod.HEAD && !methods.includes(method)) {
+      methods.push(method);
+    }
+  }
+  return methods.join(', ');
+}
+
 export class RequestProcessor {
   private readonly options: RequestProcessorOptions;
 
@@ -1201,7 +1222,19 @@ export class RequestProcessor {
           const allowed: HttpMethod[] = router.methodsFor(uri);
           return this.respond(
             res,
-            allowed.length ? { ...response, headers: { ...response.headers, Allow: allowed.join(', ') } } : response,
+            allowed.length
+              ? {
+                  ...response,
+                  headers: {
+                    ...response.headers,
+                    Allow: allowed.join(', '),
+                    'Access-Control-Allow-Methods': preflightMethods(
+                      response.headers?.['Access-Control-Allow-Methods'] as string | undefined,
+                      allowed,
+                    ),
+                  },
+                }
+              : response,
             backgroundHeaders,
           );
         }
