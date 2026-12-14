@@ -41,9 +41,27 @@ export function validateOrigin(origin: string) {
   }
 }
 
+const corsKeys: readonly string[] = [
+  'enable',
+  'allowedOrigin',
+  'allowedHeaders',
+  'exposeHeaders',
+  'allowedCredentials',
+  'maxAge',
+  // filled in by the server: the methods of each path
+  'allowedMethods',
+];
+
 function validateCors(cors: CorsOptions | undefined) {
   if (!cors || typeof cors !== 'object') {
     throw new Error('AladoServerOptions.cors should be an object');
+  }
+  // a name that is not an option was ignored: `allowedOrigins` (for allowedOrigin) left the default,
+  // '*', so every origin was allowed while the list written in the options allowed nothing
+  for (const key of Object.keys(cors)) {
+    if (!corsKeys.includes(key)) {
+      throw new Error(`AladoServerOptions.cors.${key} is not an option: use ${corsKeys.join(', ')}`);
+    }
   }
   if (typeof cors.enable !== 'boolean') {
     throw new Error('AladoServerOptions.cors.enable should be a boolean');
