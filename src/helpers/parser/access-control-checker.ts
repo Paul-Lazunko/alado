@@ -1,7 +1,7 @@
 import { timingSafeEqual } from 'crypto';
 import { AccessControlConfig, AladoServerError, Context } from '@dto';
 import { getProperty } from '../accessor';
-import { checkDeclaredInput } from '../validate/context/request-input';
+import { checkDeclaredInput, validatorInput } from '../validate/context/request-input';
 import { accessControlAlternatives } from '../service/access-control-alternatives';
 
 const isMissing = (value: unknown): boolean => value === undefined || value === null;
@@ -72,6 +72,24 @@ function isValidRuleInput(
   ].includes(typeof value);
 }
 
+/**
+ * A request value as the handler will get it. Rules run before request validation, where query, path,
+ * header and form values are still text: `path.id` declared with number() was "5" here and 5 in the
+ * handler, so comparing it with a number (the id of the authenticated user) never matched. A field
+ * with a declared validator is converted the way validation converts it; anything else is unchanged.
+ */
+function declaredValue(context: Context<any>, request: any, path: string, value: unknown): unknown {
+  const segments: string[] = path.replace(/\]/g, '').split(/[.[]/);
+  if (segments.length !== 2 || !clientParts.has(segments[0]) || isMissing(value)) {
+    return value;
+  }
+  const definition: any = (context.request as any)?.[segments[0]]?.[segments[1]];
+  if (typeof definition?.validation?.handler !== 'function' || definition.isJSON) {
+    return value;
+  }
+  return validatorInput(segments[0], definition, value, request).value;
+}
+
 /** The rules of one alternative in order: the error of the first that refuses, or undefined when all pass. */
 async function checkRules(
   context: Context<any>,
@@ -117,11 +135,18 @@ async function checkRules(
       const compareWithValue: unknown = getProperty(request, compareWithProperty);
       // A missing value never grants access: undefined === undefined would let an anonymous
       // request through, and a transform such as String(v) would turn it into "undefined".
+      // also compared as the handler will get them (see declaredValue); a value the rule transformed
+      // itself is compared as the transform returned it
+      const typedProvided: unknown =
+        typeof transformInputProperty === 'function'
+          ? providedValue
+          : declaredValue(context, request, inputProperty, providedValue);
+      const typedCompareWith: unknown = declaredValue(context, request, compareWithProperty, compareWithValue);
       success =
         !isMissing(rawValue) &&
         !isMissing(providedValue) &&
         !isMissing(compareWithValue) &&
-        sameValue(compareWithValue, providedValue);
+        (sameValue(compareWithValue, providedValue) || sameValue(typedCompareWith, typedProvided));
     }
 
     if (!success) {
