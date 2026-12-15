@@ -288,7 +288,12 @@ export function xmlParser(xmlInput: string): XmlObject {
       throw new Error(`Elements are nested deeper than ${MAX_XML_DEPTH} levels`);
     }
 
-    const tagMatch = /^<([a-zA-Z_:][\w:.-]*)((?:\s+[^>]*?)?)(\/?)>/.exec(xml.slice(pos));
+    // a quoted attribute value may hold '>' (XML 1.0, 2.4): the tag ends at the first '>' outside
+    // quotes. A tag whose quotes do not pair up is read as before, up to its first '>'
+    const rest: string = xml.slice(pos);
+    const tagMatch =
+      /^<([a-zA-Z_:][\w:.-]*)((?:\s+(?:[^>"']|"[^"]*"|'[^']*')*?)?)(\/?)>/.exec(rest) ||
+      /^<([a-zA-Z_:][\w:.-]*)((?:\s+[^>]*?)?)(\/?)>/.exec(rest);
     if (!tagMatch) {
       // the message reaches the client: the position only, never the request content
       throw new Error(`Malformed XML near position ${pos}`);
