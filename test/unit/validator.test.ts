@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { validate } from '../../src';
+import { xmlParser } from '../../src/helpers/parser/xml-parser';
 import { isRequiredValidator } from '../../src/helpers/validate/built-in/required-input';
 
 describe('validate: type entry points', () => {
@@ -733,7 +734,9 @@ describe('shape() and keys the schema does not name', () => {
 
   it('does not count the keys the XML parser adds, nor inherited ones', async () => {
     const strict = validate.object().shape(schema).buildSync();
-    assert.equal(strict({ name: 'a', '@ns': null, '@attrs': { id: '1' } }), true);
+    // on an element of an XML body; the same keys written in any other object are unknown keys
+    assert.equal(strict(xmlParser('<e id="1"><name>a</name></e>').e), true);
+    assert.equal(strict({ name: 'a', '@ns': null, '@attrs': { id: '1' } }), false);
     assert.equal(strict({ name: 'a', '#text': 'x' }), false);
     assert.equal(strict(Object.assign(Object.create({ inherited: 1 }), { name: 'a' })), true);
     assert.equal(strict({ name: 'a', toString: 1 }), false);
