@@ -1,6 +1,7 @@
 import { NumericInputType, numericInput, numericItemsInput } from './numeric-input';
 import { isRequiredValidator, requiredInput } from './required-input';
 import { ValidatorSchema, schemaOfValidator, validatorSchema } from './validator-schema';
+import { isXmlElement } from '../../parser/xml-element';
 
 type ValidatorFn = (input: any, root?: any) => boolean | Promise<boolean>;
 type SyncValidatorFn = (input: any, root?: any) => boolean;
@@ -310,7 +311,8 @@ class Validator {
    * The object's keys, each checked by its validator. A key the schema does not name refuses the
    * object: a validator cannot remove it, so `{ name, isAdmin: true }` would otherwise pass
    * `shape({ name })` and reach whatever stores the object. `{ allowUnknownKeys: true }` checks the
-   * named keys only. The XML parser's own keys ('@ns', '@attrs') never count as unknown.
+   * named keys only. The XML parser's own keys ('@ns', '@attrs') do not count as unknown on the elements
+   * it built; in any other object (a JSON body) they are keys like any other.
    */
   shape(schema: Record<string, ValidatorFn>, options: { allowUnknownKeys?: boolean } = {}): Validator {
     const allowUnknownKeys: boolean = options.allowUnknownKeys === true;
@@ -331,9 +333,15 @@ class Validator {
         return false;
       }
       if (!allowUnknownKeys) {
+        // '@ns' and '@attrs' are added by the XML body parser to every element: not sent as keys. Only
+        // on an element it built: in a JSON body they are keys the client wrote, and letting them
+        // through carried { "@attrs": { ... } } past a shape that names no such key
+        const parserKeys: boolean = isXmlElement(v);
         for (const key of Object.keys(v)) {
-          // '@ns' and '@attrs' are added by the XML body parser to every element: not sent as keys
-          if (!Object.prototype.hasOwnProperty.call(schema, key) && key !== '@ns' && key !== '@attrs') {
+          if (
+            !Object.prototype.hasOwnProperty.call(schema, key) &&
+            !(parserKeys && (key === '@ns' || key === '@attrs'))
+          ) {
             return false;
           }
         }

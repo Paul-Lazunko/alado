@@ -1,4 +1,5 @@
 import { deprecatedJsonPropertiesRegExp } from '@const';
+import { markXmlElement } from './xml-element';
 
 type XmlValue = string | XmlObject | XmlValue[];
 type XmlObject = { [key: string]: XmlValue };
@@ -321,11 +322,11 @@ export function xmlParser(xmlInput: string): XmlObject {
       }
       return [
         localName,
-        { '@ns': namespaceUri as unknown as string, '@attrs': dataAttrs },
+        markXmlElement({ '@ns': namespaceUri as unknown as string, '@attrs': dataAttrs }),
       ];
     }
 
-    const children: XmlObject = {};
+    const children: XmlObject = markXmlElement({});
     let textContent = '';
     let sawChildElement: boolean = false;
     let closed: boolean = false;
@@ -406,7 +407,7 @@ export function xmlParser(xmlInput: string): XmlObject {
       ];
     }
 
-    const leaf: XmlObject = { '@ns': namespaceUri as unknown as string, '@attrs': dataAttrs };
+    const leaf: XmlObject = markXmlElement({ '@ns': namespaceUri as unknown as string, '@attrs': dataAttrs });
     if (trimmedText) {
       leaf['#text'] = trimmedText;
     }
