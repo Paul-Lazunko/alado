@@ -11,6 +11,9 @@ import { distinguishControllerBuildStrategy, safeLog } from '@helper';
 // appId -> the serverOptions its server was created with, and a copy taken before the server read them
 const createdWith: Map<string, { given: AladoServerOptions; copy: AladoServerOptions }> = new Map();
 
+// prototypes of the classes listed as controllers: their instance is their own, not one of a subclass
+const ownInstances: WeakSet<object> = new WeakSet<object>();
+
 function copyOptions(options: AladoServerOptions): AladoServerOptions {
   return {
     ...options,
@@ -64,7 +67,22 @@ export function initializeApplication(initializeApplicationOptions: InitializeAp
         break;
     }
     if (controller) {
-      controllerInstances.set(controller.prototype, new controller(...options));
+      const instance: unknown = new controller(...options);
+      controllerInstances.set(controller.prototype, instance);
+      // a route declared in a class this controller extends is registered on that class: its handler
+      // looks the instance up by that prototype and found none, so the method ran with `this` set to
+      // the prototype, without anything the constructor had set. The classes it extends answer with
+      // this instance too, unless they are (or were) listed as controllers themselves
+      for (
+        let parent: object | null = Object.getPrototypeOf(controller.prototype);
+        parent !== null && parent !== Object.prototype;
+        parent = Object.getPrototypeOf(parent)
+      ) {
+        if (!ownInstances.has(parent)) {
+          controllerInstances.set(parent, instance);
+        }
+      }
+      ownInstances.add(controller.prototype);
     }
   }
   const shadowApp = injector.injected.shadowAppMapping[appId];
